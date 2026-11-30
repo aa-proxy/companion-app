@@ -18,7 +18,7 @@ def expectedOfficialApkSha256 = '12a2508aec89fce10235222a1519b8d00bc9aa0bd6a3b6a
 
 tasks.register('generateCompanionServerEnv') {
     group = 'verification'
-    description = 'Generate the four public Companion authentication env values from the configured release signing cert, version.gradle and Google attestation roots.'
+    description = 'Generate public Companion authentication env values from the configured release signing cert, version.gradle and Google attestation roots.'
 
     doLast {
         def androidExt = project.extensions.findByName('android')
@@ -93,20 +93,35 @@ tasks.register('generateCompanionServerEnv') {
             throw new GradleException('Expected at least two and at most ten Google attestation root certificates')
         }
         CertificateFactory cf = CertificateFactory.getInstance('X.509')
-        def roots = rootPems.collect { pem ->
+        def rootCerts = rootPems.collect { pem ->
             if (!(pem instanceof String) || !pem.contains('-----BEGIN CERTIFICATE-----')) {
                 throw new GradleException('Invalid PEM in Google attestation roots JSON')
             }
             def cert = cf.generateCertificate(new ByteArrayInputStream(pem.getBytes('UTF-8'))) as X509Certificate
             if (cert.basicConstraints < 0) throw new GradleException('Attestation root is not a CA certificate')
-            sha256(cert.encoded)
+            if (cert.subjectX500Principal != cert.issuerX500Principal) {
+                throw new GradleException('Attestation root is not self-issued')
+            }
+            cert.verify(cert.publicKey)
+            cert
+        }
+        // Pin the DER SubjectPublicKeyInfo, not the whole certificate. Google
+        // may reissue a root certificate with the same key and different DER.
+        def rootKeys = rootCerts.collect { cert ->
+            if (cert.publicKey.format != 'X.509' || cert.publicKey.encoded == null) {
+                throw new GradleException('Attestation root public key is not X.509 SPKI')
+            }
+            sha256(cert.publicKey.encoded)
         }.unique()
-        if (roots.size() < 2) throw new GradleException('Duplicate/missing Google attestation root certificates')
+        if (rootKeys.size() < 2) throw new GradleException('Duplicate/missing Google attestation root public keys')
+        // Retain DER pins for compatibility with older server deployments.
+        def roots = rootCerts.collect { cert -> sha256(cert.encoded) }.unique()
 
         def envValues = [
             "OFFICIAL_APK_PACKAGE=${applicationId}",
             "OFFICIAL_APK_CERT_SHA256=${officialDigest}",
             "ATTESTATION_ROOTS_SHA256=${roots.join(',')}",
+            "ATTESTATION_ROOTS_SPKI_SHA256=${rootKeys.join(',')}",
             "COMPANION_MIN_VERSION_CODE=${versionCode}"
         ]
         File output = layout.buildDirectory.file('generated/companion-auth/ev-rust.env').get().asFile
