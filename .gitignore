@@ -1,0 +1,62 @@
+*.iml
+*.jks
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.idea/compiler.xml
+.idea/deploymentTargetSelector.xml
+.idea/encodings.xml
+.idea/gradle.xml
+.idea/inspectionProfiles/Project_Default.xml
+.idea/kotlinc.xml
+.idea/migrations.xml
+.idea/misc.xml
+.idea/runConfigurations.xml
+.idea/vcs.xml
+/bootstrap/build
+
+# Build outputs
+**/build/
+
+# Private signing material
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pk8
+
+# Local secrets
+local.properties
+keystore.properties
+signing.properties
+secrets.properties
+
+# Environment files
+.env
+.env.*
+*.env
+*.env.*
+!*.env.example
+!.env.example
+!.env.sample
+
+# Generated metadata
+**/generated/companion-auth/
+
+# Android Studio
+**/.idea/
+
+# Local Docker export
+/output/

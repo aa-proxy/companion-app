@@ -1,0 +1,24 @@
+# Keep local signing material and private config out of the build context.
+.git
+**/.git
+**/.idea
+**/.gradle
+**/build
+**/.cxx
+**/.externalNativeBuild
+**/local.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/*.key
+**/*.pk8
+**/secrets.properties
+**/signing.properties
+**/keystore.properties
+**/.env
+**/.env.*
+**/*.env
+**/*.env.*
+**/.DS_Store
+output

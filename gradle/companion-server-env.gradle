@@ -1,0 +1,130 @@
+// Companion official release identity -> EV Rust Server environment (public metadata only).
+// Apply from app/build.gradle AFTER android { ... }:
+// apply from: rootProject.file('gradle/companion-server-env.gradle')
+// This file reads the existing signingConfigs.aaproxycompanion and version.gradle-backed
+// android.defaultConfig.versionCode. It never reads or exports a private signing key.
+
+import groovy.json.JsonSlurper
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
+
+// The certificate digest was independently obtained from the official APK's
+// `apksigner verify --print-certs` output. Abort if the configured JKS differs.
+def expectedOfficialApkSha256 = '12a2508aec89fce10235222a1519b8d00bc9aa0bd6a3b6a8cb382aad205ec0d2'
+
+tasks.register('generateCompanionServerEnv') {
+    group = 'verification'
+    description = 'Generate the four public Companion authentication env values from the configured release signing cert, version.gradle and Google attestation roots.'
+
+    doLast {
+        def androidExt = project.extensions.findByName('android')
+        if (androidExt == null) throw new GradleException('Android application plugin is required')
+        def release = androidExt.signingConfigs.findByName('aaproxycompanion')
+        if (release == null || release.storeFile == null || release.keyAlias == null || release.storePassword == null) {
+            throw new GradleException('Incomplete android.signingConfigs.aaproxycompanion (check local.properties / configured Gradle properties)')
+        }
+        def keyFile = release.storeFile as File
+        if (!keyFile.isFile()) throw new GradleException('Configured release keystore file does not exist')
+
+        def applicationId = androidExt.defaultConfig.applicationId?.toString()
+        def versionCode = androidExt.defaultConfig.versionCode
+        if (!(applicationId ==~ /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+/)) {
+            throw new GradleException('applicationId is missing/invalid')
+        }
+        if (versionCode == null || !(versionCode.toString() ==~ /[0-9]+/) || versionCode.toString().toLong() < 1) {
+            throw new GradleException('versionCode is missing/invalid; verify ../version.gradle and verConsts["code"]')
+        }
+
+        // Java 9+ detects JKS / PKCS12 automatically from the configured file.
+        // We read only the public signing CERTIFICATE; never export the private key.
+        char[] password = release.storePassword.toString().toCharArray()
+        X509Certificate apkSigningCert
+        try {
+            KeyStore ks = KeyStore.getInstance(keyFile, password)
+            apkSigningCert = ks.getCertificate(release.keyAlias.toString()) as X509Certificate
+        } catch (Exception ignored) {
+            throw new GradleException('Cannot read release signing certificate. Check signingConfigs.aaproxycompanion keystore path, alias and store password; values were not printed.')
+        } finally {
+            java.util.Arrays.fill(password, (char) 0)
+        }
+        if (apkSigningCert == null) throw new GradleException('Release signing alias has no X.509 certificate')
+
+        def sha256 = { byte[] bytes ->
+            MessageDigest.getInstance('SHA-256').digest(bytes).collect { b ->
+                Integer.toHexString((b as int) & 0xff).padLeft(2, '0')
+            }.join('')
+        }
+        String officialDigest = sha256(apkSigningCert.encoded)
+        if (!officialDigest.equalsIgnoreCase(expectedOfficialApkSha256)) {
+            throw new GradleException("Release signing certificate mismatch! Expected ${expectedOfficialApkSha256}; configured keystore certificate is ${officialDigest}. Nothing generated.")
+        }
+
+        // Google publishes a JSON list of PEM trust anchors. These are NOT
+        // the same certificates as the release APK signing certificate.
+        // Optional offline mode: -PcompanionAttestationRootsJson=/absolute/path/roots.json
+        String rootsJson
+        def offlineJson = project.findProperty('companionAttestationRootsJson')?.toString()
+        if (offlineJson) {
+            File file = project.file(offlineJson)
+            if (!file.isFile()) throw new GradleException('Offline Google attestation roots JSON does not exist')
+            rootsJson = file.getText('UTF-8')
+        } else {
+            def conn = new URL('https://android.googleapis.com/attestation/root').openConnection()
+            conn.connectTimeout = 10000
+            conn.readTimeout = 15000
+            conn.setRequestProperty('Accept', 'application/json')
+            try {
+                rootsJson = conn.getInputStream().withCloseable { it.getText('UTF-8') }
+            } catch (Exception e) {
+                throw new GradleException('Could not retrieve the official Google attestation roots. Retry with network access or use -PcompanionAttestationRootsJson=/path/to/roots.json', e)
+            }
+        }
+        def rootPems
+        try {
+            rootPems = new JsonSlurper().parseText(rootsJson)
+        } catch (Exception e) {
+            throw new GradleException('Google attestation roots JSON is invalid', e)
+        }
+        if (!(rootPems instanceof List) || rootPems.size() < 2 || rootPems.size() > 10) {
+            throw new GradleException('Expected at least two and at most ten Google attestation root certificates')
+        }
+        CertificateFactory cf = CertificateFactory.getInstance('X.509')
+        def roots = rootPems.collect { pem ->
+            if (!(pem instanceof String) || !pem.contains('-----BEGIN CERTIFICATE-----')) {
+                throw new GradleException('Invalid PEM in Google attestation roots JSON')
+            }
+            def cert = cf.generateCertificate(new ByteArrayInputStream(pem.getBytes('UTF-8'))) as X509Certificate
+            if (cert.basicConstraints < 0) throw new GradleException('Attestation root is not a CA certificate')
+            sha256(cert.encoded)
+        }.unique()
+        if (roots.size() < 2) throw new GradleException('Duplicate/missing Google attestation root certificates')
+
+        def envValues = [
+            "OFFICIAL_APK_PACKAGE=${applicationId}",
+            "OFFICIAL_APK_CERT_SHA256=${officialDigest}",
+            "ATTESTATION_ROOTS_SHA256=${roots.join(',')}",
+            "COMPANION_MIN_VERSION_CODE=${versionCode}"
+        ]
+        File output = layout.buildDirectory.file('generated/companion-auth/ev-rust.env').get().asFile
+        output.parentFile.mkdirs()
+        output.setText(envValues.join('\n') + '\n', 'UTF-8')
+        try {
+            Files.setPosixFilePermissions(output.toPath(), [
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE
+            ] as Set<PosixFilePermission>)
+        } catch (UnsupportedOperationException ignored) {
+            // Windows/non-POSIX development machines.
+        }
+        logger.lifecycle('\n=== EV Rust Server Companion Auth ENV ===')
+        envValues.each { logger.lifecycle(it) }
+        logger.lifecycle("=== Saved: ${output.absolutePath} ===")
+        logger.lifecycle('This file contains PUBLIC identities, not signing secrets.')
+        logger.lifecycle('WARNING: Set COMPANION_MIN_VERSION_CODE on the LIVE server only AFTER this exact signed APK is published and ready to install.')
+        logger.lifecycle('WARNING: Attestation roots must be reviewed against the official Google source before use.')
+    }
+}
