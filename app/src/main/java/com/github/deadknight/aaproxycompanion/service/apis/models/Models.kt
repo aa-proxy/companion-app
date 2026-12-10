@@ -63,7 +63,8 @@ data class MakerModelVariants(
 data class VariantData(
     val name: String,
     val maxRegenWh: Float,
-    val cd: Float
+    val cd: Float,
+    val calculatedLinear: Float? = null
 ) : Parcelable
 
 @JsonClass(generateAdapter = true)
@@ -79,7 +80,8 @@ data class VariantInfo(
     val mrwh: Float,
     val cd: Float,
     val l: Float,
-    val aH: Map<Float, Int>
+    val aH: Map<Float, Int>,
+    val linearMode: String? = null // absent in older saved profiles: treat as manual
 ) : Parcelable
 
 @JsonClass(generateAdapter = true)

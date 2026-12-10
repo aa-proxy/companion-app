@@ -6,7 +6,14 @@
     <string name="maker">Maker</string>
     <string name="model">Model</string>
     <string name="variant">Variant</string>
-    <string name="this_value_must_be_tested">Road Load Linear value, this value must be tested as yourself if your car is sedan value probably be between 15 and 20, if you are using suv chose between 20 and 30:</string>
+    <string name="this_value_must_be_tested">Linear</string>
+    <string name="road_load_linear_title">Linear</string>
+    <string name="road_load_calculated">Calculated value: %1$s N·s/m (server estimate)</string>
+    <string name="road_load_unavailable">Calculated value unavailable. Move the slider to choose a manual value.</string>
+    <string name="road_load_select_vehicle">Select a vehicle to receive the calculated value.</string>
+    <string name="road_load_manual_mode">Manual override</string>
+    <string name="road_load_auto_mode">Calculated mode</string>
+    <string name="road_load_use_calculated">Use calculated value</string>
     <string name="maximum_regen_watt_hour">Maximum regen watthour</string>
     <string name="drag_coefficient">Drag coefficient</string>
     <string name="save_car">Save Car</string>

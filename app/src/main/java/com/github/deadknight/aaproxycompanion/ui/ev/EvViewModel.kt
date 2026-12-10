@@ -5,7 +5,6 @@ import com.github.deadknight.aaproxycompanion.security.CompanionSecureApi
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -14,7 +13,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.github.deadknight.aaproxycompanion.R
-import com.github.deadknight.aaproxycompanion.plugin.PluginJson
 import com.github.deadknight.aaproxycompanion.service.SerializerMoshi
 import com.github.deadknight.aaproxycompanion.service.ServiceResult
 import com.github.deadknight.aaproxycompanion.service.WService
@@ -28,11 +26,14 @@ import com.github.deadknight.aaproxycompanion.ui.shared.ComposableLifecycleHandl
 import com.github.deadknight.aaproxycompanion.ui.shared.fromJson
 import com.github.deadknight.aaproxycompanion.ui.shared.toJson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 
 class EvViewModel : ViewModel() {
 
@@ -72,8 +73,38 @@ class EvViewModel : ViewModel() {
     private val _savedVisible = MutableStateFlow(mutableStateOf(false))
     val savedVisible = _savedVisible.asStateFlow()
 
-    private val _linearPosition = MutableStateFlow(mutableFloatStateOf(20.0f))
+    // All values use the actual coefficient in N·s/m, exactly as sent by Rust.
+    private val _linearPosition = MutableStateFlow<Float?>(null)
     val linearPosition = _linearPosition.asStateFlow()
+    private val _calculatedLinear = MutableStateFlow<Float?>(null)
+    val calculatedLinear = _calculatedLinear.asStateFlow()
+    private val _linearManual = MutableStateFlow(false)
+    val linearManual = _linearManual.asStateFlow()
+    private val _variantLoaded = MutableStateFlow(false)
+    val variantLoaded = _variantLoaded.asStateFlow()
+    private var catalogJob: Job? = null
+
+    private fun resetVariantData() {
+        _variantLoaded.value = false
+        _linearPosition.value = null
+        _calculatedLinear.value = null
+        _linearManual.value = false
+        _maximumRegenWh.value.value = 0f to "0"
+        _dragCoefficient.value.value = 0f to "0"
+    }
+
+    fun updateLinear(value: Float) {
+        if (!_variantLoaded.value || _progressVisible.value.value || !value.isFinite() || value !in -100f..100f) return
+        _linearPosition.value = value
+        _linearManual.value = true
+    }
+
+    fun useCalculatedLinear() {
+        if (!_variantLoaded.value || _progressVisible.value.value) return
+        val value = _calculatedLinear.value ?: return
+        _linearPosition.value = value
+        _linearManual.value = false
+    }
 
     private val _maximumRegenWh = MutableStateFlow(mutableStateOf(0f to "0"))
     val maximumRegenWh = _maximumRegenWh.asStateFlow()
@@ -128,93 +159,127 @@ class EvViewModel : ViewModel() {
         }
     }
 
-    fun getMakers(context: Context) {
+    // Catalogue work runs in a single cancellable main-scope job. WService.call
+    // switches to IO itself. Never apply a late response to a different vehicle.
+    private fun loadCatalogue(block: suspend () -> Unit) {
+        catalogJob?.cancel()
         _progressVisible.value.value = true
+        _errorVisible.value.value = false
+        catalogJob = viewModelScope.launch {
+            try {
+                block()
+            } finally {
+                if (isActive) _progressVisible.value.value = false
+            }
+        }
+    }
+
+    fun getMakers(context: Context) {
+        resetVariantData()
         _selectedMaker.value.value = Pair(0, "")
         _selectedMakerModel.value.value = Pair(0, "")
         _selectedMakerModelVariant.value.value = Pair(0, "")
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = WService.call {
-                WService.instance().vemApi.getMakers()
-            }
-            when(result) {
-                is ServiceResult.Success -> {
-                    _progressVisible.value.value = false
-                    _errorVisible.value.value = false
-                    _makers.value.clear()
-                    _makers.value.add(Maker(""))
-                    _makers.value.addAll(result.value.list)
-                    val variantInfo = getPersistedData(context)
-                    setVariantInfo(variantInfo)
-                }
-                else -> {
-                    _errorVisible.value.value = true
-                    _progressVisible.value.value = false
-                }
+        _makerModels.value.clear()
+        _makerModels.value.add(MakerModel(""))
+        _makerModelVariants.value.clear()
+        _makerModelVariants.value.add(MakerModelVariant(""))
+        loadCatalogue {
+            val result = WService.call { WService.instance().vemApi.getMakers() }
+            currentCoroutineContext().ensureActive()
+            if (result is ServiceResult.Success) {
+                _makers.value.clear()
+                _makers.value.add(Maker(""))
+                _makers.value.addAll(result.value.list)
+                getPersistedData(context)?.let { restoreVariant(it) }
+            } else {
+                _errorVisible.value.value = true
             }
         }
     }
 
     fun getModels(maker: String) {
-        _progressVisible.value.value = true
+        resetVariantData()
         _selectedMakerModel.value.value = Pair(0, "")
         _selectedMakerModelVariant.value.value = Pair(0, "")
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = WService.call {
-                WService.instance().vemApi.getModels(maker)
-            }
-            when(result) {
-                is ServiceResult.Success -> {
-                    _progressVisible.value.value = false
-                    _makerModels.value.clear()
-                    _makerModels.value.add(MakerModel(""))
-                    _makerModels.value.addAll(result.value.list)
-                }
-                else -> {
-                    _progressVisible.value.value = false
-                }
-            }
-        }
+        _makerModels.value.clear()
+        _makerModels.value.add(MakerModel(""))
+        _makerModelVariants.value.clear()
+        _makerModelVariants.value.add(MakerModelVariant(""))
+        loadCatalogue { if (maker.isNotBlank()) loadModels(maker) }
+    }
+
+    private suspend fun loadModels(maker: String): Boolean {
+        val result = WService.call { WService.instance().vemApi.getModels(maker) }
+        currentCoroutineContext().ensureActive()
+        if (result !is ServiceResult.Success) { _errorVisible.value.value = true; return false }
+        _makerModels.value.clear()
+        _makerModels.value.add(MakerModel(""))
+        _makerModels.value.addAll(result.value.list)
+        return true
     }
 
     fun getVariants(maker: String, model: String) {
-        _progressVisible.value.value = true
+        resetVariantData()
         _selectedMakerModelVariant.value.value = Pair(0, "")
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = WService.call {
-                WService.instance().vemApi.getVariants(maker, model)
-            }
-            when(result) {
-                is ServiceResult.Success -> {
-                    _progressVisible.value.value = false
-                    _makerModelVariants.value.clear()
-                    _makerModelVariants.value.add(MakerModelVariant(""))
-                    _makerModelVariants.value.addAll(result.value.list)
-                }
-                else -> {
-                    _progressVisible.value.value = false
-                }
-            }
-        }
+        _makerModelVariants.value.clear()
+        _makerModelVariants.value.add(MakerModelVariant(""))
+        loadCatalogue { if (maker.isNotBlank() && model.isNotBlank()) loadVariants(maker, model) }
+    }
+
+    private suspend fun loadVariants(maker: String, model: String): Boolean {
+        val result = WService.call { WService.instance().vemApi.getVariants(maker, model) }
+        currentCoroutineContext().ensureActive()
+        if (result !is ServiceResult.Success) { _errorVisible.value.value = true; return false }
+        _makerModelVariants.value.clear()
+        _makerModelVariants.value.add(MakerModelVariant(""))
+        _makerModelVariants.value.addAll(result.value.list)
+        return true
     }
 
     fun getVariantData(variant: String) {
-        _progressVisible.value.value = true
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = WService.call {
-                WService.instance().vemApi.getVariantData(variant)
-            }
-            when(result) {
-                is ServiceResult.Success -> {
-                    _progressVisible.value.value = false
-                    _maximumRegenWh.value.value = result.value.maxRegenWh to result.value.maxRegenWh.toString()
-                    _dragCoefficient.value.value = result.value.cd to result.value.cd.toString()
-                }
-                else -> {
-                    _progressVisible.value.value = false
-                }
-            }
+        resetVariantData()
+        loadCatalogue { if (variant.isNotBlank()) loadVariantData(variant) }
+    }
+
+    private suspend fun loadVariantData(variant: String, saved: VariantInfo? = null) {
+        val result = WService.call { WService.instance().vemApi.getVariantData(variant) }
+        currentCoroutineContext().ensureActive()
+        if (selectedMakerModelVariant.value.value.second != variant) return
+        if (result !is ServiceResult.Success || result.value.name != variant) {
+            _errorVisible.value.value = true
+            return
         }
+        val data = result.value
+        _maximumRegenWh.value.value = (saved?.mrwh ?: data.maxRegenWh).let { it to it.toString() }
+        _dragCoefficient.value.value = (saved?.cd ?: data.cd).let { it to it.toString() }
+        _calculatedLinear.value = data.calculatedLinear?.takeIf { it.isFinite() && it in -100f..100f }
+        _linearPosition.value = _calculatedLinear.value
+        _linearManual.value = false
+        if (saved != null) {
+            // Old profiles have no mode: preserve their previously chosen SI value.
+            if (saved.linearMode != "auto" && saved.l.isFinite() && saved.l in -100f..100f) {
+                _linearPosition.value = saved.l
+                _linearManual.value = true
+            }
+            _auxilaryHeating.value.clear()
+            _auxilaryHeating.value.putAll(saved.aH.mapValues { (_, v) -> v to v.toString() })
+        }
+        _variantLoaded.value = true
+    }
+
+    private suspend fun restoreVariant(saved: VariantInfo) {
+        val makerId = _makers.value.indexOfFirst { it.name == saved.maker }
+        if (makerId <= 0) return
+        selectedMaker.value.value = makerId to saved.maker
+        if (!loadModels(saved.maker)) return
+        val modelId = _makerModels.value.indexOfFirst { it.name == saved.model }
+        if (modelId <= 0) return
+        selectedMakerModel.value.value = modelId to saved.model
+        if (!loadVariants(saved.maker, saved.model)) return
+        val variantId = _makerModelVariants.value.indexOfFirst { it.name == saved.name }
+        if (variantId <= 0) return
+        selectedMakerModelVariant.value.value = variantId to saved.name
+        loadVariantData(saved.name, saved)
     }
 
     private fun sendVemData(context: Context, hex: String) {
@@ -253,11 +318,11 @@ class EvViewModel : ViewModel() {
         }
     }
 
-    private fun getVariantInfo(context: Context) =
-        VariantInfo(
-            Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ANDROID_ID),
+    private fun getVariantInfo(context: Context): VariantInfo? {
+        if (!_variantLoaded.value || selectedMakerModelVariant.value.value.second.isBlank()) return null
+        val linear = _linearPosition.value ?: return null
+        return VariantInfo(
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID),
             selectedMaker.value.value.first,
             selectedMaker.value.value.second,
             selectedMakerModel.value.value.first,
@@ -266,52 +331,10 @@ class EvViewModel : ViewModel() {
             selectedMakerModelVariant.value.value.second,
             _maximumRegenWh.value.value.first,
             _dragCoefficient.value.value.first,
-            (_linearPosition.value.floatValue / 10f),
-            _auxilaryHeating.value.map {
-                it.key to it.value.first
-            }.toMap()
+            linear,
+            _auxilaryHeating.value.mapValues { (_, value) -> value.first },
+            if (_linearManual.value) "manual" else "auto"
         )
-
-    private fun setVariantInfo(variantInfo: VariantInfo?) {
-        variantInfo?.let {
-            _progressVisible.value.value = true
-            selectedMaker.value.value = Pair(variantInfo.makerId, variantInfo.maker)
-            viewModelScope.launch(Dispatchers.IO) {
-                val resultM = WService.call {
-                    WService.instance().vemApi.getModels(variantInfo.maker)
-                }
-                when (resultM) {
-                    is ServiceResult.Success -> {
-                        _makerModels.value.clear()
-                        _makerModels.value.add(MakerModel(""))
-                        _makerModels.value.addAll(resultM.value.list)
-                        val resultV = WService.call {
-                            WService.instance().vemApi.getVariants(variantInfo.maker, variantInfo.model)
-                        }
-                        when(resultV) {
-                            is ServiceResult.Success -> {
-                                _makerModelVariants.value.clear()
-                                _makerModelVariants.value.add(MakerModelVariant(""))
-                                _makerModelVariants.value.addAll(resultV.value.list)
-
-                                selectedMakerModel.value.value = Pair(variantInfo.modelId, variantInfo.model)
-                                selectedMakerModelVariant.value.value = Pair(variantInfo.nameId, variantInfo.name)
-                                _maximumRegenWh.value.value = variantInfo.mrwh to variantInfo.mrwh.toString()
-                                _dragCoefficient.value.value = variantInfo.cd to variantInfo.cd.toString()
-                                _linearPosition.value.floatValue = variantInfo.l * 10f
-                                _auxilaryHeating.value.clear()
-                                _auxilaryHeating.value.putAll(variantInfo.aH.map {
-                                    it.key to Pair(it.value, it.value.toString())
-                                }.toMap())
-                                _progressVisible.value.value = false
-                            }
-                            else -> {}
-                        }
-                    }
-                    else -> {}
-                }
-            }
-        }
     }
 
     fun getPersistedData(context: Context): VariantInfo?
@@ -328,15 +351,9 @@ class EvViewModel : ViewModel() {
         return null
     }
 
-    fun persistData(context: Context) {
-        _progressVisible.value.value = true
-        viewModelScope.launch(Dispatchers.IO) {
-            val pref = context.getSharedPreferences(sharedPrefName, Context.MODE_PRIVATE)
-            pref.edit().putString(MODEL_DATA, SerializerMoshi.moshiKotlin.toJson(VariantInfo::class.java, getVariantInfo(context))).apply()
-            viewModelScope.launch(Dispatchers.Main) {
-                _progressVisible.value.value = true
-            }
-        }
+    private fun persistData(context: Context, info: VariantInfo) {
+        val pref = context.getSharedPreferences(sharedPrefName, Context.MODE_PRIVATE)
+        pref.edit().putString(MODEL_DATA, SerializerMoshi.moshiKotlin.toJson(VariantInfo::class.java, info)).apply()
     }
 
     fun getPersistedHex(context: Context) : String? {
@@ -350,15 +367,17 @@ class EvViewModel : ViewModel() {
     }
 
     fun downloadAndSave(context: Context) {
+        if (_progressVisible.value.value) return
+        val info = getVariantInfo(context) ?: return
         _progressVisible.value.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             val result = WService.call {
-                WService.instance().vemApi.getProto(getVariantInfo(context))
+                WService.instance().vemApi.getProto(info)
             }
             when(result) {
                 is ServiceResult.Success -> {
                     lastHex = result.value
-                    persistData(context)
+                    persistData(context, info)
                     sendVemData(context, result.value)
                 }
                 else -> {
@@ -370,10 +389,12 @@ class EvViewModel : ViewModel() {
     }
 
     fun shareValues(context: Context) {
+        if (_progressVisible.value.value) return
+        val info = getVariantInfo(context) ?: return
         _progressVisible.value.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             try {
-                CompanionSecureApi.share(context, getVariantInfo(context))
+                withContext(Dispatchers.IO) { CompanionSecureApi.share(context, info) }
             } catch (ex: Exception) {
                 _error.value.value = "Share failed: ${ex.message ?: "secure authentication unavailable"}"
                 _errorVisible.value.value = true

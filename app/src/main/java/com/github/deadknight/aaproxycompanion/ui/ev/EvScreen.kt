@@ -51,6 +51,10 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
     val successDialog = evViewModel.successDialog.collectAsStateWithLifecycle().value
     val savedVisible = evViewModel.savedVisible.collectAsStateWithLifecycle().value
     val linearPosition = evViewModel.linearPosition.collectAsStateWithLifecycle().value
+    val calculatedLinear = evViewModel.calculatedLinear.collectAsStateWithLifecycle().value
+    val linearManual = evViewModel.linearManual.collectAsStateWithLifecycle().value
+    val variantLoaded = evViewModel.variantLoaded.collectAsStateWithLifecycle().value
+    val canGenerate = variantLoaded && linearPosition != null && !progressVisible.value
     val maximumRegenWh = evViewModel.maximumRegenWh.collectAsStateWithLifecycle().value
     val dragCoefficient = evViewModel.dragCoefficient.collectAsStateWithLifecycle().value
     val auxilaryHeating = evViewModel.auxilaryHeating.collectAsStateWithLifecycle().value
@@ -115,88 +119,32 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
             HorizontalDivider()
             Text(
                 modifier = Modifier.padding(0.dp, 4.dp),
-                text = stringResource(R.string.this_value_must_be_tested)
+                text = stringResource(R.string.road_load_linear_title),
+                style = MaterialTheme.typography.titleMedium
             )
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(0.75f)) {
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.ev_type),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.small_ev),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.large_ev_suv),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.mid_sized_ev),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.electric_truck),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                Column(modifier = Modifier.weight(0.25f)) {
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.l_value),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.small_ev_l),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.large_ev_suv_l),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.mid_sized_ev_l),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.electric_truck_l),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.padding(0.dp, 4.dp).fillMaxWidth()) {
+            Text(
+                text = if (calculatedLinear != null)
+                    stringResource(R.string.road_load_calculated, "%.3f".format(calculatedLinear))
+                else if (variantLoaded) stringResource(R.string.road_load_unavailable)
+                else stringResource(R.string.road_load_select_vehicle)
+            )
+            Text(text = stringResource(if (linearManual) R.string.road_load_manual_mode else R.string.road_load_auto_mode),
+                style = MaterialTheme.typography.labelMedium)
+            Row(modifier = Modifier.padding(0.dp, 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Slider(
                     modifier = Modifier.weight(1f),
-                    value = linearPosition.floatValue,
-                    onValueChange = {
-                        linearPosition.floatValue = it
-                    },
-                    steps = 42,
-                    valueRange = 8f..50f
+                    value = linearPosition ?: 0f,
+                    onValueChange = evViewModel::updateLinear,
+                    enabled = variantLoaded && !progressVisible.value,
+                    valueRange = minOf(-10f, linearPosition ?: 0f, calculatedLinear ?: 0f)..
+                        maxOf(12f, linearPosition ?: 0f, calculatedLinear ?: 0f)
                 )
-                Text(
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                    text = linearPosition.floatValue.toInt().toString()
-                )
+                Text(text = linearPosition?.let { "%.3f".format(it) } ?: "—")
             }
+            Button(
+                onClick = evViewModel::useCalculatedLinear,
+                enabled = calculatedLinear != null && linearManual && !progressVisible.value
+            ) { Text(stringResource(R.string.road_load_use_calculated)) }
             OutlinedTextField(
                 modifier = Modifier.fillMaxWidth().padding(0.dp, 4.dp).onFocusChanged { focusState ->
                     if (!focusState.isFocused) {
@@ -289,6 +237,7 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
             Row(modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Button(
                     modifier = Modifier.padding(4.dp, 4.dp),
+                    enabled = canGenerate,
                     onClick = {
                         evViewModel.downloadAndSave(navController.context)
                     }
@@ -297,6 +246,7 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
                 }
                 Button(
                     modifier = Modifier.padding(0.dp, 4.dp),
+                    enabled = canGenerate,
                     onClick = {
                         evViewModel.shareValues(navController.context)
                     }
@@ -368,6 +318,7 @@ fun MakerDropdown(modifier: Modifier, evViewModel: EvViewModel) {
     val makers = evViewModel.makers.collectAsStateWithLifecycle().value
     val selectedMaker = evViewModel.selectedMaker.collectAsStateWithLifecycle().value
 
+    val busy = evViewModel.progressVisible.collectAsStateWithLifecycle().value.value
     val isDropDownExpanded = remember {
         mutableStateOf(false)
     }
@@ -382,12 +333,12 @@ fun MakerDropdown(modifier: Modifier, evViewModel: EvViewModel) {
             Row(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = modifier.then(Modifier.clickable {
+                modifier = modifier.then(Modifier.clickable(enabled = !busy) {
                     isDropDownExpanded.value = true
                 })
             ) {
                 Text(modifier = Modifier.weight(1.0f),
-                    text = makers[selectedMaker.value.first].name)
+                    text = makers.getOrNull(selectedMaker.value.first)?.name.orEmpty())
                 Image(
                     imageVector = Icons.Default.ArrowDropDown,
                     contentDescription = "DropDown Icon"
@@ -395,7 +346,7 @@ fun MakerDropdown(modifier: Modifier, evViewModel: EvViewModel) {
             }
             DropdownMenu(
                 modifier = modifier,
-                expanded = isDropDownExpanded.value,
+                expanded = isDropDownExpanded.value && !busy,
                 onDismissRequest = {
                     isDropDownExpanded.value = false
                 }) {
@@ -421,6 +372,7 @@ fun ModelDropdown(modifier: Modifier, evViewModel: EvViewModel) {
     val selectedMaker = evViewModel.selectedMaker.collectAsStateWithLifecycle().value
     val selectedMakerModel = evViewModel.selectedMakerModel.collectAsStateWithLifecycle().value
 
+    val busy = evViewModel.progressVisible.collectAsStateWithLifecycle().value.value
     val isDropDownExpanded = remember {
         mutableStateOf(false)
     }
@@ -435,12 +387,12 @@ fun ModelDropdown(modifier: Modifier, evViewModel: EvViewModel) {
             Row(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = modifier.then(Modifier.clickable {
+                modifier = modifier.then(Modifier.clickable(enabled = !busy) {
                     isDropDownExpanded.value = true
                 })
             ) {
                 Text(modifier = Modifier.weight(1.0f),
-                    text = models[selectedMakerModel.value.first].name)
+                    text = models.getOrNull(selectedMakerModel.value.first)?.name.orEmpty())
                 Image(
                     imageVector = Icons.Default.ArrowDropDown,
                     contentDescription = "DropDown Icon"
@@ -448,7 +400,7 @@ fun ModelDropdown(modifier: Modifier, evViewModel: EvViewModel) {
             }
             DropdownMenu(
                 modifier = modifier,
-                expanded = isDropDownExpanded.value,
+                expanded = isDropDownExpanded.value && !busy,
                 onDismissRequest = {
                     isDropDownExpanded.value = false
                 }) {
@@ -473,6 +425,7 @@ fun VariantDropdown(modifier: Modifier, evViewModel: EvViewModel) {
     val variants = evViewModel.makerModelVariants.collectAsStateWithLifecycle().value
     val selectedMakerModelVariant = evViewModel.selectedMakerModelVariant.collectAsStateWithLifecycle().value
 
+    val busy = evViewModel.progressVisible.collectAsStateWithLifecycle().value.value
     val isDropDownExpanded = remember {
         mutableStateOf(false)
     }
@@ -487,12 +440,12 @@ fun VariantDropdown(modifier: Modifier, evViewModel: EvViewModel) {
             Row(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = modifier.then(Modifier.clickable {
+                modifier = modifier.then(Modifier.clickable(enabled = !busy) {
                     isDropDownExpanded.value = true
                 })
             ) {
                 Text(modifier = Modifier.weight(1.0f),
-                    text = variants[selectedMakerModelVariant.value.first].name)
+                    text = variants.getOrNull(selectedMakerModelVariant.value.first)?.name.orEmpty())
                 Image(
                     imageVector = Icons.Default.ArrowDropDown,
                     contentDescription = "DropDown Icon"
@@ -500,7 +453,7 @@ fun VariantDropdown(modifier: Modifier, evViewModel: EvViewModel) {
             }
             DropdownMenu(
                 modifier = modifier,
-                expanded = isDropDownExpanded.value,
+                expanded = isDropDownExpanded.value && !busy,
                 onDismissRequest = {
                     isDropDownExpanded.value = false
                 }) {
