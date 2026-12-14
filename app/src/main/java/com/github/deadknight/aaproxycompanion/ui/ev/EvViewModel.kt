@@ -83,8 +83,21 @@ class EvViewModel : ViewModel() {
     private val _variantLoaded = MutableStateFlow(false)
     val variantLoaded = _variantLoaded.asStateFlow()
     private var catalogJob: Job? = null
+    val protoInputs = ProtoInputState()
+    val roadLoadModel = mutableStateOf("default")
+    val tyreMode = mutableStateOf("default")
+    val tyreGrade = mutableStateOf("C")
+    val tyreFront = mutableStateOf("C")
+    val tyreRear = mutableStateOf("C")
+    val tyreFrontShare = mutableStateOf("")
+    val tyreCrr = mutableStateOf("0.008")
 
     private fun resetVariantData() {
+        protoInputs.reset()
+        roadLoadModel.value = "default"
+        tyreMode.value = "default"
+        tyreGrade.value = "C"; tyreFront.value = "C"; tyreRear.value = "C"
+        tyreFrontShare.value = ""; tyreCrr.value = "0.008"
         _variantLoaded.value = false
         _linearPosition.value = null
         _calculatedLinear.value = null
@@ -282,45 +295,64 @@ class EvViewModel : ViewModel() {
         loadVariantData(saved.name, saved)
     }
 
-    private fun sendVemData(context: Context, hex: String) {
+    private fun sendVemData(context: Context, hex: String, liveSnapshot: Boolean = false, experimentalRoadLoad: Boolean = false) {
+        fun failed() {
+            _progressVisible.value.value = false
+            if (liveSnapshot || experimentalRoadLoad) {
+                _error.value.value = if (experimentalRoadLoad) "Custom VEM could not be sent. Reconnect and generate again with the selected road load." else "V3 snapshot could not be sent. Reconnect and generate again with current vehicle inputs."
+            } else {
+                lastHex = hex
+                persistHex(context)
+                _savedVisible.value.value = true
+                _errorVisible.value.value = true
+            }
+        }
         if(WService.instance().hasConnection()) {
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch {
                 val result = WService.call {
                     WService.instance().webApi.sendVemModel(hex)
                 }
                 when(result) {
                     is ServiceResult.Success -> {
+                        context.getSharedPreferences(sharedPrefName, Context.MODE_PRIVATE).edit().remove(MODEL_HEX).apply()
+                        _savedVisible.value.value = false
                         _progressVisible.value.value = false
                         _successDialog.value.value = true
                     }
                     else -> {
-                        _progressVisible.value.value = false
-                        persistHex(context)
-                        _errorVisible.value.value = true
+                        failed()
                     }
                 }
             }
         } else {
             BtBridge.requestDeviceSelection(context)
-            _progressVisible.value.value = false
-            persistHex(context)
-            _errorVisible.value.value = true
+            failed()
         }
     }
 
     fun sendSavedData(context: Context) {
+        if (_progressVisible.value.value) return
+        val hex = getPersistedHex(context)?.takeIf { it.isNotBlank() } ?: return
         _progressVisible.value.value = true
-        viewModelScope.launch(Dispatchers.IO) {
-            val hex = getPersistedHex(context)
-            hex?.let {
-                sendVemData(context, hex)
-            }
-        }
+        sendVemData(context, hex)
     }
 
-    private fun getVariantInfo(context: Context): VariantInfo? {
+    private fun getVariantInfo(context: Context, includeProto: Boolean = false): VariantInfo? {
         if (!_variantLoaded.value || selectedMakerModelVariant.value.value.second.isBlank()) return null
-        val linear = _linearPosition.value ?: return null
+        val useV3 = includeProto && protoInputs.enabled.value
+        // A supplied current mass allows server-side auto linear calculation even if the catalogue has no weight.
+        // Zero is only a transport placeholder in auto mode, never a manual coefficient.
+        val linear = _linearPosition.value ?: (if (useV3 && !_linearManual.value && protoInputs.canSupplyMass()) 0f else return null)
+        require(_dragCoefficient.value.value.first.isFinite() && _dragCoefficient.value.value.first > 0f && _dragCoefficient.value.value.first <= 2f) {
+            "Enter a positive drag coefficient (Cd)."
+        }
+        val choice = roadLoadModel.value.takeIf { includeProto && it != "default" }
+        val tm = tyreMode.value.takeIf { choice == "tyre" }
+        val w = tyreFrontShare.value.trim().toDoubleOrNull()
+        val t = tyreCrr.value.trim().toDoubleOrNull()
+        require(choice != "tyre" || tm in listOf("label", "axles", "manual")) { "Choose tyre inputs before generating." }
+        require(tm != "axles" || tyreFrontShare.value.isBlank() || (w != null && w.isFinite() && w in 0.01..0.99)) { "Front load fraction must be 0.01–0.99." }
+        require(tm != "manual" || (t != null && t.isFinite() && t in 0.001..0.05)) { "Crr must be 0.001–0.05." }
         return VariantInfo(
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID),
             selectedMaker.value.value.first,
@@ -333,7 +365,15 @@ class EvViewModel : ViewModel() {
             _dragCoefficient.value.value.first,
             linear,
             _auxilaryHeating.value.mapValues { (_, value) -> value.first },
-            if (_linearManual.value) "manual" else "auto"
+            linearMode = if (_linearManual.value) "manual" else "auto",
+            modelVersion = if (useV3) "v3" else null,
+            protoInputsJson = if (useV3) protoInputs.encode() else null,
+            roadLoadModel = choice, tyreMode = tm,
+            tyreGrade = tyreGrade.value.takeIf { tm == "label" },
+            tyreFront = tyreFront.value.takeIf { tm == "axles" },
+            tyreRear = tyreRear.value.takeIf { tm == "axles" },
+            tyreFrontShare = w.takeIf { tm == "axles" }, tyreCrr = t.takeIf { tm == "manual" },
+            staticProfile = protoInputs.staticProfile.value.takeIf { useV3 && it != "default" }
         )
     }
 
@@ -368,21 +408,68 @@ class EvViewModel : ViewModel() {
 
     fun downloadAndSave(context: Context) {
         if (_progressVisible.value.value) return
-        val info = getVariantInfo(context) ?: return
+        val info = try {
+            getVariantInfo(context, includeProto = true) ?: return
+        } catch (e: Exception) {
+            _error.value.value = e.message ?: "Invalid proto inputs"
+            return
+        }
         _progressVisible.value.value = true
         viewModelScope.launch {
-            val result = WService.call {
-                WService.instance().vemApi.getProto(info)
+            var unconfirmedV3 = false
+            var unconfirmedStatic = false
+            var staticDetails: String? = null
+            var unconfirmedRoadLoad = false
+            var roadLoadDetails: String? = null
+            val result = WService.call(errorHandled = true) {
+                val response = WService.instance().vemApi.getProto(info)
+                if (info.modelVersion == "v3" && response.isSuccessful && response.headers()["X-EV-Model-Version"] != "v3") {
+                    unconfirmedV3 = true
+                    throw java.io.IOException("Server did not confirm V3")
+                }
+                if (info.staticProfile != null && response.isSuccessful) {
+                    staticDetails = response.headers()["X-EV-Static-Details"]
+                    if (response.headers()["X-EV-Static-Profile"] != info.staticProfile || staticDetails.isNullOrBlank()) {
+                        unconfirmedStatic = true
+                        throw java.io.IOException("Server did not confirm static profile")
+                    }
+                }
+                if (info.roadLoadModel != null && response.isSuccessful) {
+                    roadLoadDetails = response.headers()["X-EV-Road-Load-Details"]
+                    if (response.headers()["X-EV-Road-Load-Model"] != info.roadLoadModel || roadLoadDetails.isNullOrBlank()) {
+                        unconfirmedRoadLoad = true
+                        throw java.io.IOException("Server did not confirm road load selection")
+                    }
+                }
+                response
             }
             when(result) {
                 is ServiceResult.Success -> {
-                    lastHex = result.value
-                    persistData(context, info)
-                    sendVemData(context, result.value)
+                    val hex: String? = result.value
+                    if (hex.isNullOrBlank() || hex.length % 2 != 0 || !hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                        _progressVisible.value.value = false
+                        _error.value.value = "Invalid model response; nothing sent to AAProxy."
+                        return@launch
+                    }
+                    lastHex = hex
+                    // Persist the legacy/static profile only, never caller state or experimental tables.
+                    // Keep static profile separate; never restore experimental/live settings implicitly.
+                    persistData(context, info.copy(modelVersion = null, protoInputsJson = null, roadLoadModel = null, tyreMode = null, tyreGrade = null, tyreFront = null, tyreRear = null, tyreFrontShare = null, tyreCrr = null, staticProfile = null))
+                    context.getSharedPreferences(sharedPrefName, Context.MODE_PRIVATE).edit().apply {
+                        if (staticDetails != null) putString("LAST_VEM_STATIC_DETAILS", staticDetails) else remove("LAST_VEM_STATIC_DETAILS")
+                        if (roadLoadDetails != null) putString("LAST_VEM_ROAD_LOAD_DETAILS", roadLoadDetails) else remove("LAST_VEM_ROAD_LOAD_DETAILS")
+                    }.apply()
+                    sendVemData(context, hex, liveSnapshot = info.modelVersion == "v3", experimentalRoadLoad = info.roadLoadModel != null)
                 }
                 else -> {
                     _progressVisible.value.value = false
-                    _error.value.value = context.getString(R.string.error_downloading_hex)
+                    _error.value.value = when {
+                        unconfirmedStatic -> "Server did not confirm static enhancement. Upgrade server before generating."
+                        unconfirmedRoadLoad -> "Server did not confirm selected road load. Upgrade server before generating."
+                        unconfirmedV3 -> "Server did not confirm V3. Upgrade and enable explicit V3 before generating."
+                        result is ServiceResult.GenericError -> "Generation failed (HTTP ${result.code ?: "unknown"}). Check inputs and server V3 availability."
+                        else -> context.getString(R.string.error_downloading_hex)
+                    }
                 }
             }
         }
@@ -390,7 +477,12 @@ class EvViewModel : ViewModel() {
 
     fun shareValues(context: Context) {
         if (_progressVisible.value.value) return
-        val info = getVariantInfo(context) ?: return
+        val info = try {
+            getVariantInfo(context, includeProto = false) ?: return
+        } catch (e: Exception) {
+            _error.value.value = e.message ?: "Invalid vehicle inputs"
+            return
+        }
         _progressVisible.value.value = true
         viewModelScope.launch {
             try {

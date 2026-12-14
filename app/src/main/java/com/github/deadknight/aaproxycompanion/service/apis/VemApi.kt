@@ -29,6 +29,23 @@ interface VemApi {
     @GET("variant_data.php")
     suspend fun getVariantData(@Query("variant") variant: String): Response<VariantData>
 
+    @GET("variant_data.php")
+    suspend fun getRoadLoadPreview(
+        @Query("variant") variant: String,
+        @Query("cd") cd: Double,
+        @Query("linearMode") linearMode: String,
+        @Query("linear") linear: Double?,
+        @Query("massKg") massKg: Double?,
+        @Query("areaM2") areaM2: Double?,
+        @Query("preview") preview: String = "roadload-v4",
+        @Query("tyreMode") tyreMode: String? = null,
+        @Query("tyreGrade") tyreGrade: String? = null,
+        @Query("tyreFront") tyreFront: String? = null,
+        @Query("tyreRear") tyreRear: String? = null,
+        @Query("tyreFrontShare") tyreFrontShare: Double? = null,
+        @Query("tyreCrr") tyreCrr: Double? = null
+    ): Response<com.github.deadknight.aaproxycompanion.service.apis.models.RoadLoadPreview>
+
     @POST("c.php")
     suspend fun getC(@Header("h") h: String, @Body cp: CP): Response<C>
 

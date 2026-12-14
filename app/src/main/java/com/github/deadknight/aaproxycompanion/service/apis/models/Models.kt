@@ -81,7 +81,17 @@ data class VariantInfo(
     val cd: Float,
     val l: Float,
     val aH: Map<Float, Int>,
-    val linearMode: String? = null // absent in older saved profiles: treat as manual
+    val linearMode: String? = null, // absent in older saved profiles: treat as manual
+    val modelVersion: String? = null,
+    val protoInputsJson: String? = null,
+    val roadLoadModel: String? = null,
+    val tyreMode: String? = null,
+    val tyreGrade: String? = null,
+    val tyreFront: String? = null,
+    val tyreRear: String? = null,
+    val tyreFrontShare: Double? = null,
+    val tyreCrr: Double? = null,
+    val staticProfile: String? = null
 ) : Parcelable
 
 @JsonClass(generateAdapter = true)
@@ -348,3 +358,13 @@ data class ServerWsMessage(
     val message: String? = null
 ) : Parcelable
 //WS End
+
+@JsonClass(generateAdapter = true)
+data class RoadLoadCoefficients(val a: Double, val b: Double, val c: Double)
+@JsonClass(generateAdapter = true)
+data class RoadLoadPoint(val speedKph: Int, val baselineN: Double, val candidateN: Double, val baselineKw: Double, val candidateKw: Double, val baselineKwh100: Double, val candidateKwh100: Double, val standardN: Double? = null, val standardKw: Double? = null, val standardKwh100: Double? = null, val tyreN: Double? = null, val tyreKw: Double? = null, val tyreKwh100: Double? = null)
+@JsonClass(generateAdapter = true)
+data class RoadLoadPreview(val schemaVersion: Int, val variant: String, val classification: String, val massKg: Double, val areaM2: Double, val areaSource: String, val group: String, val manualLinear: Boolean, val baseline: RoadLoadCoefficients, val candidate: RoadLoadCoefficients, val points: List<RoadLoadPoint>, val standard: RoadLoadCoefficients? = null, val standardCrr: Double? = null, val tyre: RoadLoadCoefficients? = null, val rollingResistance: RoadLoadTyre? = null)
+
+@JsonClass(generateAdapter = true)
+data class RoadLoadTyre(val source: String, val crr: Double, val crrMin: Double? = null, val crrMax: Double? = null, val estimated: Boolean = true)

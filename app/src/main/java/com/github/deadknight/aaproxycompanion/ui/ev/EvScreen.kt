@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,9 +55,12 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
     val calculatedLinear = evViewModel.calculatedLinear.collectAsStateWithLifecycle().value
     val linearManual = evViewModel.linearManual.collectAsStateWithLifecycle().value
     val variantLoaded = evViewModel.variantLoaded.collectAsStateWithLifecycle().value
-    val canGenerate = variantLoaded && linearPosition != null && !progressVisible.value
     val maximumRegenWh = evViewModel.maximumRegenWh.collectAsStateWithLifecycle().value
     val dragCoefficient = evViewModel.dragCoefficient.collectAsStateWithLifecycle().value
+    val validCd = dragCoefficient.value.first.let { it.isFinite() && it > 0f && it <= 2f }
+    val canShare = variantLoaded && linearPosition != null && validCd && !progressVisible.value
+    val canGenerate = variantLoaded && validCd && !progressVisible.value &&
+        (linearPosition != null || (!linearManual && evViewModel.protoInputs.canSupplyMass()))
     val auxilaryHeating = evViewModel.auxilaryHeating.collectAsStateWithLifecycle().value
 
     val window = navController.context.findActivity().window
@@ -98,6 +102,7 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
                     )
                     Button(
                         modifier = Modifier.align(Alignment.CenterHorizontally),
+                        enabled = !progressVisible.value,
                         onClick = {
                             evViewModel.sendSavedData(navController.context)
                         }
@@ -199,6 +204,20 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
                 modifier = Modifier.padding(0.dp, 4.dp),
                 text = stringResource(R.string.this_values_cannot_be_generated)
             )
+            if (variantLoaded && !validCd) {
+                Text("Enter a positive drag coefficient (Cd) before generating.", color = MaterialTheme.colorScheme.error)
+            }
+            if (variantLoaded && !linearManual && evViewModel.protoInputs.canSupplyMass()) {
+                Text("V3 auto road load will be recalculated on the server using the supplied mass.")
+            }
+            ProtoInputPanel(evViewModel.protoInputs, variantLoaded && !progressVisible.value)
+            val selectedRoadLoadVariant = evViewModel.selectedMakerModelVariant.collectAsStateWithLifecycle().value.value.second
+            if (variantLoaded) {
+                RoadLoadPanel(selectedRoadLoadVariant, dragCoefficient.value.second.toDoubleOrNull(), linearManual,
+                    if (linearManual) linearPosition?.toDouble() else null,
+                    if (evViewModel.protoInputs.enabled.value) evViewModel.protoInputs.values["currentVehicleMassKg"].orEmpty() else "",
+                    if (evViewModel.protoInputs.enabled.value) evViewModel.protoInputs.values["frontalAreaM2"].orEmpty() else "", evViewModel, !progressVisible.value)
+            }
             for(key in auxilaryHeating.keys) {
                 val value = auxilaryHeating[key]?.second ?: ""
                 OutlinedTextField(
@@ -237,7 +256,7 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
             Row(modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Button(
                     modifier = Modifier.padding(4.dp, 4.dp),
-                    enabled = canGenerate,
+                    enabled = canGenerate && (evViewModel.roadLoadModel.value != "tyre" || evViewModel.tyreMode.value != "default"),
                     onClick = {
                         evViewModel.downloadAndSave(navController.context)
                     }
@@ -246,7 +265,7 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
                 }
                 Button(
                     modifier = Modifier.padding(0.dp, 4.dp),
-                    enabled = canGenerate,
+                    enabled = canShare,
                     onClick = {
                         evViewModel.shareValues(navController.context)
                     }
@@ -471,4 +490,79 @@ fun VariantDropdown(modifier: Modifier, evViewModel: EvViewModel) {
         }
 
     }
+}
+
+@Composable
+private fun ProtoInputPanel(state: ProtoInputState, editable: Boolean) {
+    val advanced = remember { mutableStateOf(false) }
+    HorizontalDivider()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = state.enabled.value, onCheckedChange = { state.enabled.value = it }, enabled = editable)
+        Text("V3 manual inputs and advanced overrides")
+    }
+    if (!state.enabled.value) return
+    Text("Static catalogue enhancement (experimental)", style = MaterialTheme.typography.titleSmall)
+    for ((key, label) in listOf("default" to "Off — original V3", "all" to "All eligible enhancements (replaces stock auxiliary table only)", "drivetrain" to "Drivetrain", "auxiliary" to "HVAC map (replaces stock auxiliary table only)", "regen" to "Regen SOC", "battery" to "Pack resistance ECM", "charging" to "Missing DC curve fallback", "thermal" to "Thermal readiness report only")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = state.staticProfile.value == key, onCheckedChange = { state.staticProfile.value = if (it) key else "default" }, enabled = editable)
+            Text(label)
+        }
+    }
+    Text("Missing evidence leaves the existing model unchanged. Advanced tables take precedence. No live state is inferred.", style = MaterialTheme.typography.bodySmall)
+    Text("Keep this section minimal. Only enter values that cannot already be derived from the selected vehicle and are not expected to come live from the car.")
+    Text("Battery capacity uses the selected vehicle catalogue. Live vehicle state is not entered here.", style = MaterialTheme.typography.bodySmall)
+    Text("Manual overrides", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+    for (key in protoManualNumberKeys) {
+        val field = protoNumbers.first { it.key == key }
+        OutlinedTextField(
+            value = state.values[field.key].orEmpty(),
+            onValueChange = { state.values[field.key] = it },
+            label = { Text(field.label) },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            enabled = editable,
+            singleLine = true
+        )
+    }
+    for (key in protoManualBooleanKeys) {
+        val label = protoBooleans.first { it.first == key }.second
+        Text(label)
+        Row {
+            for ((value, title) in listOf("" to "Unknown / auto", "true" to "Yes", "false" to "No")) {
+                Button(
+                    onClick = { state.values[key] = value },
+                    enabled = editable && state.values[key].orEmpty() != value,
+                    modifier = Modifier.padding(2.dp)
+                ) { Text(title) }
+            }
+        }
+    }
+    Button(onClick = { advanced.value = !advanced.value }, enabled = editable) {
+        Text(if (advanced.value) "Hide advanced JSON overrides" else "Show advanced JSON overrides")
+    }
+    if (advanced.value) {
+        Text("Only use these with trusted external evidence. Leaving them blank still allows the server to use reviewed catalogue data.", style = MaterialTheme.typography.bodySmall)
+        for (key in protoAdvancedArrayKeys) {
+            val label = protoArrays.first { it.first == key }.second
+            OutlinedTextField(
+                value = state.values[key].orEmpty(),
+                onValueChange = { state.values[key] = it },
+                label = { Text(label) },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                enabled = editable,
+                minLines = 2
+            )
+        }
+        for ((key, label) in protoObjects) {
+            OutlinedTextField(
+                value = state.values[key].orEmpty(),
+                onValueChange = { state.values[key] = it },
+                label = { Text(label) },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                enabled = editable,
+                minLines = 2
+            )
+        }
+    }
+    Button(onClick = { state.values.clear() }, enabled = editable) { Text("Clear optional inputs") }
+    HorizontalDivider()
 }
