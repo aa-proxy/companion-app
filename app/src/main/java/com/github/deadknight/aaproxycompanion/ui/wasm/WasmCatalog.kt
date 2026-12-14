@@ -38,6 +38,12 @@ internal data class WasmCatalogEntry(
     val sha256: String,
     @Json(name = "size_bytes") val sizeBytes: Long? = null,
     @Json(name = "min_proxy_version") val minProxyVersion: String? = null,
+    @Json(name = "wasm_format") val wasmFormat: String? = null,
+    @Json(name = "wit_package") val witPackage: String? = null,
+    @Json(name = "wit_world") val witWorld: String? = null,
+    @Json(name = "wit_api_version") val witApiVersion: String? = null,
+    @Json(name = "wit_sha256") val witSha256: String? = null,
+    @Json(name = "required_features") val requiredFeatures: List<String>? = null,
 )
 
 /** Large description/changelog is fetched only after user taps Details. */
@@ -57,6 +63,27 @@ internal data class WasmModuleRelease(
     val version: String,
     val changelog: String = "",
 )
+
+internal fun WasmCatalogEntry.needsCompatibility(): Boolean =
+    listOf(wasmFormat, minProxyVersion, witPackage, witWorld, witApiVersion, witSha256, requiredFeatures).any { it != null }
+
+internal fun WasmCatalogEntry.checkCompatibility(
+    runtime: com.github.deadknight.aaproxycompanion.service.apis.models.WasmRuntimeInfoDto,
+) {
+    if (wasmFormat != null && (wasmFormat !in setOf("core", "component") || wasmFormat !in runtime.wasmFormats))
+        throw IOException("Unsupported WASM format")
+    if (minProxyVersion != null && !WasmCatalogRules.versionAtLeast(runtime.proxyVersion, minProxyVersion))
+        throw IOException("Requires aa-proxy-rs $minProxyVersion or newer")
+    if (listOf(witPackage, witWorld, witApiVersion, witSha256).any { it != null }) {
+        if (witPackage.isNullOrBlank() || witWorld.isNullOrBlank() || witApiVersion.isNullOrBlank() ||
+            witSha256 == null || !WasmCatalogRules.validHash(witSha256) ||
+            witPackage != runtime.witPackage || witWorld != runtime.witWorld || witApiVersion != runtime.witApiVersion ||
+            !witSha256.equals(runtime.witSha256, ignoreCase = true))
+            throw IOException("WIT compatibility mismatch")
+    }
+    if (requiredFeatures != null && (requiredFeatures.size > 32 || !runtime.features.containsAll(requiredFeatures)))
+        throw IOException("Required host features unavailable")
+}
 
 internal object WasmCatalogClient {
     private const val MAX_CATALOG_BYTES = 1024 * 1024
@@ -174,7 +201,9 @@ internal object WasmCatalogClient {
 
     suspend fun downloadVerified(item: WasmCatalogEntry): ByteArray = withContext(Dispatchers.IO) {
         val bytes = fetchLimited(moduleUrl(item), WasmImport.MAX_BYTES)
-        if (!WasmCatalogRules.validWasm(bytes)) throw IOException("Invalid WASM magic/version")
+        val format = WasmCatalogRules.wasmFormat(bytes)
+        if (format == null || (item.wasmFormat != null && item.wasmFormat != format))
+            throw IOException("Invalid WASM magic/version or catalog format mismatch")
         if (item.sizeBytes != null && bytes.size.toLong() != item.sizeBytes)
             throw IOException("Size mismatch: catalog ${item.sizeBytes}, downloaded ${bytes.size}")
         val actual = WasmCatalogRules.sha256(bytes)

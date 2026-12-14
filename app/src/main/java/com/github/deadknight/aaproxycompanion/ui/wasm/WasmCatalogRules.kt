@@ -17,10 +17,25 @@ internal object WasmCatalogRules {
     fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(Locale.US, it.toInt() and 0xff) }
 
-    fun validWasm(bytes: ByteArray): Boolean =
-        bytes.size >= 8 && bytes[0] == 0.toByte() && bytes[1] == 'a'.code.toByte() &&
-            bytes[2] == 's'.code.toByte() && bytes[3] == 'm'.code.toByte() &&
-            bytes[4] == 1.toByte() && bytes[5] == 0.toByte() &&
-            bytes[6] == 0.toByte() && bytes[7] == 0.toByte()
+    fun wasmFormat(bytes: ByteArray): String? {
+        if (bytes.size < 8 || !bytes.copyOfRange(0, 4).contentEquals(byteArrayOf(0, 97, 115, 109))) return null
+        val version = bytes.copyOfRange(4, 8)
+        return when {
+            version.contentEquals(byteArrayOf(1, 0, 0, 0)) -> "core"
+            version.contentEquals(byteArrayOf(13, 0, 1, 0)) -> "component"
+            else -> null
+        }
+    }
+
+    fun validWasm(bytes: ByteArray): Boolean = wasmFormat(bytes) != null
+
+    private val numericVersion = Regex("(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})")
+    fun versionAtLeast(actual: String, minimum: String): Boolean {
+        if (!numericVersion.matches(actual) || !numericVersion.matches(minimum)) return false
+        val a = actual.split('.').map { it.toInt() }
+        val b = minimum.split('.').map { it.toInt() }
+        for (i in 0..2) if (a[i] != b[i]) return a[i] > b[i]
+        return true
+    }
 }
 

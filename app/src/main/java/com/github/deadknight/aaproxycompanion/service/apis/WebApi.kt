@@ -50,6 +50,9 @@ interface WebApi {
     suspend fun getAudioSourceStatus(): Response<ResponseBody>
 
     // The proxy paths are intentionally unchanged (20 Nov 2026 main merge).
+    @GET("wasm-runtime-info")
+    suspend fun getWasmRuntimeInfo(): Response<com.github.deadknight.aaproxycompanion.service.apis.models.WasmRuntimeInfoDto>
+
     @GET("wasm-hooks")
     suspend fun getWasmHooks(): Response<List<WasmHookInfoDto>>
 

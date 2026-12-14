@@ -213,6 +213,13 @@ fun WasmStoreScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    suspend fun preflightCompatibility(item: WasmCatalogEntry) {
+        if (!item.needsCompatibility()) return
+        val response = WService.instance().webApi.getWasmRuntimeInfo()
+        if (!response.isSuccessful) throw IOException("Runtime compatibility unavailable (HTTP ${response.code()}); update aa-proxy-rs")
+        item.checkCompatibility(response.body() ?: throw IOException("Empty runtime compatibility response"))
+    }
+
     suspend fun installFromCatalog(confirmation: PendingStoreInstall) {
         val item = confirmation.script
         busy = true
@@ -229,6 +236,7 @@ fun WasmStoreScreen(modifier: Modifier = Modifier) {
                 throw IOException("The installed file changed since confirmation. Refresh and retry.")
             }
 
+            preflightCompatibility(item)
             // Do not send a single byte to the proxy until SHA-256 & WASM signature are verified.
             val bytes = WasmCatalogClient.downloadVerified(item)
             // Re-check after download, because it can take several seconds.
@@ -240,6 +248,7 @@ fun WasmStoreScreen(modifier: Modifier = Modifier) {
                     !confirmation.existingHash.equals(after?.sha256, ignoreCase = true))) {
                 throw IOException("The installed file changed during download. Nothing uploaded.")
             }
+            preflightCompatibility(item)
             val installed = WService.instance().webApi.putWasmHook(
                 item.filename,
                 bytes.toRequestBody("application/wasm".toMediaType()),

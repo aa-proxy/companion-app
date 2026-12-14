@@ -28,10 +28,8 @@ internal object WasmImport {
                 size += count
             }
             val bytes = out.toByteArray()
-            if (bytes.size < 8 || bytes[0] != 0.toByte() ||
-                bytes[1] != 'a'.code.toByte() || bytes[2] != 's'.code.toByte() ||
-                bytes[3] != 'm'.code.toByte()
-            ) throw IOException("Selected file has no WebAssembly header")
+            if (!WasmCatalogRules.validWasm(bytes))
+                throw IOException("Unsupported WebAssembly core/component header")
             bytes
         }
     }
