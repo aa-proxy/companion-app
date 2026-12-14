@@ -27,10 +27,17 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,15 +86,29 @@ fun SettingsScreen(modifier: Modifier, navController: NavController, settingsVie
     val isLoading = settingsViewModel.isLoading.collectAsStateWithLifecycle().value
     val error = settingsViewModel.error.collectAsStateWithLifecycle().value
     val successDialog = settingsViewModel.successDialog.collectAsStateWithLifecycle().value
+    val scrollState = rememberScrollState()
+    var revealRequested by remember { mutableStateOf(false) }
+    var hiddenSectionHeight by remember { mutableIntStateOf(0) }
+    val hiddenSettingsVisible = cc.intValue >= 10
+
+    // Wait for the newly revealed controls to be measured before scrolling.
+    LaunchedEffect(revealRequested, hiddenSectionHeight) {
+        if (revealRequested && hiddenSectionHeight > 0) {
+            val maxScroll = scrollState.maxValue
+            val viewportHeight = scrollState.viewportSize
+            // Show the entire section when it fits; otherwise reveal its start.
+            val overflow = (hiddenSectionHeight - viewportHeight).coerceAtLeast(0)
+            scrollState.animateScrollTo((maxScroll - overflow).coerceIn(0, maxScroll))
+            revealRequested = false
+        }
+    }
 
     Box(modifier = modifier.then(Modifier.fillMaxSize())) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(8.dp, 0.dp)
-                .verticalScroll(
-                    rememberScrollState()
-                )
+                .verticalScroll(scrollState)
         ) {
             Text(
                 modifier = Modifier
@@ -336,122 +357,131 @@ fun SettingsScreen(modifier: Modifier, navController: NavController, settingsVie
                     .fillMaxWidth()
                     .padding(4.dp, 4.dp)
                     .clickable {
-                        cc.intValue++
+                        if (cc.intValue < 10) {
+                            cc.intValue++
+                            if (cc.intValue >= 10) revealRequested = true
+                        }
                     },
                 text = stringResource(R.string.version_code, BuildConfig.VERSION_NAME)
             )
-            if(cc.intValue > 10) {
-                Row(
+            if (hiddenSettingsVisible) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(4.dp, 4.dp)
+                        .onSizeChanged { hiddenSectionHeight = it.height }
                 ) {
-                    Text(
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .align(Alignment.CenterVertically),
-                        text = stringResource(R.string.enable_auto_you_know_what_update)
-                    )
-                    Switch(
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                        checked = settingsKeys[SETTINGS_KEYS.ACU].toBoolean(),
-                        onCheckedChange = {
-                            settingsKeys[SETTINGS_KEYS.ACU] = it.toString()
-                            settingsViewModel.updateField(SETTINGS_KEYS.ACU, it.toString())
-                        }
-                    )
-                }
-                Button(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp, 4.dp),
-                    onClick = {
-                        isLoading.value = true
-                        checkC(settingsViewModel.viewModelScope, navController.context, true) {
-                            isLoading.value = false
-                            successDialog.value = true
-                        }
-                    }
-                ) {
-                    Text(stringResource(R.string.force_update))
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp, 4.dp)
-                ) {
-                    Text(
-                        modifier = Modifier
-                            .weight(1f)
-                            .align(Alignment.CenterVertically),
-                        text = stringResource(R.string.enable_direct_connection)
-                    )
-                    Switch(
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                        checked = settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION].toBoolean(),
-                        onCheckedChange = {
-                            settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION] = it.toString()
-                            settingsViewModel.updateField(SETTINGS_KEYS.DIRECT_CONNECTION, it.toString())
-                        }
-                    )
-                }
-                OutlinedTextField(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp, 4.dp)
-                        .onFocusChanged { focusState ->
-                            if (!focusState.isFocused) {
-                                if (settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] == "") {
-                                    settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] =
-                                        "192.168.1.166"
-                                }
-                            }
-                        },
-                    value = settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] ?: "192.168.1.166",
-                    onValueChange = {
-                        if (it.isEmpty()) {
-                            settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] = ""
-                            settingsViewModel.updateField(SETTINGS_KEYS.DIRECT_CONNECTION_IP, "192.168.1.166")
-                        } else {
-                            settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] = it
-                            settingsViewModel.updateField(SETTINGS_KEYS.DIRECT_CONNECTION_IP,
-                                it
-                            )
-                        }
-                    },
-                    label = {
+                            .fillMaxWidth()
+                            .padding(4.dp, 4.dp)
+                    ) {
                         Text(
-                            text = stringResource(R.string.direct_connection_ip)
+                            modifier = Modifier
+                                .weight(1f)
+                                .align(Alignment.CenterVertically),
+                            text = stringResource(R.string.enable_auto_you_know_what_update)
+                        )
+                        Switch(
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            checked = settingsKeys[SETTINGS_KEYS.ACU].toBoolean(),
+                            onCheckedChange = {
+                                settingsKeys[SETTINGS_KEYS.ACU] = it.toString()
+                                settingsViewModel.updateField(SETTINGS_KEYS.ACU, it.toString())
+                            }
                         )
                     }
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp, 4.dp)
-                ) {
-                    Text(
+                    Button(
                         modifier = Modifier
-                            .weight(1f)
-                            .align(Alignment.CenterVertically),
-                        text = stringResource(R.string.enable_custom_aa_view)
-                    )
-                    Switch(
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                        checked = settingsKeys[SETTINGS_KEYS.CUSTOM_AA_VIEW].toBoolean(),
-                        onCheckedChange = {
-                            settingsKeys[SETTINGS_KEYS.CUSTOM_AA_VIEW] = it.toString()
-                            settingsViewModel.updateField(SETTINGS_KEYS.CUSTOM_AA_VIEW, it.toString())
-
-                            val serviceName = ComponentName(navController.context, NavigationCarAppService::class.java)
-                            val pm = navController.context.packageManager
-                            pm.setComponentEnabledSetting(
-                                serviceName,
-                                if(it) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                                PackageManager.DONT_KILL_APP
+                            .fillMaxWidth()
+                            .padding(4.dp, 4.dp),
+                        onClick = {
+                            isLoading.value = true
+                            checkC(settingsViewModel.viewModelScope, navController.context, true) {
+                                isLoading.value = false
+                                successDialog.value = true
+                            }
+                        }
+                    ) {
+                        Text(stringResource(R.string.force_update))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp, 4.dp)
+                    ) {
+                        Text(
+                            modifier = Modifier
+                                .weight(1f)
+                                .align(Alignment.CenterVertically),
+                            text = stringResource(R.string.enable_direct_connection)
+                        )
+                        Switch(
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            checked = settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION].toBoolean(),
+                            onCheckedChange = {
+                                settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION] = it.toString()
+                                settingsViewModel.updateField(SETTINGS_KEYS.DIRECT_CONNECTION, it.toString())
+                            }
+                        )
+                    }
+                    OutlinedTextField(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp, 4.dp)
+                            .onFocusChanged { focusState ->
+                                if (!focusState.isFocused) {
+                                    if (settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] == "") {
+                                        settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] =
+                                            "192.168.1.166"
+                                    }
+                                }
+                            },
+                        value = settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] ?: "192.168.1.166",
+                        onValueChange = {
+                            if (it.isEmpty()) {
+                                settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] = ""
+                                settingsViewModel.updateField(SETTINGS_KEYS.DIRECT_CONNECTION_IP, "192.168.1.166")
+                            } else {
+                                settingsKeys[SETTINGS_KEYS.DIRECT_CONNECTION_IP] = it
+                                settingsViewModel.updateField(SETTINGS_KEYS.DIRECT_CONNECTION_IP,
+                                    it
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.direct_connection_ip)
                             )
                         }
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp, 4.dp)
+                    ) {
+                        Text(
+                            modifier = Modifier
+                                .weight(1f)
+                                .align(Alignment.CenterVertically),
+                            text = stringResource(R.string.enable_custom_aa_view)
+                        )
+                        Switch(
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            checked = settingsKeys[SETTINGS_KEYS.CUSTOM_AA_VIEW].toBoolean(),
+                            onCheckedChange = {
+                                settingsKeys[SETTINGS_KEYS.CUSTOM_AA_VIEW] = it.toString()
+                                settingsViewModel.updateField(SETTINGS_KEYS.CUSTOM_AA_VIEW, it.toString())
+
+                                val serviceName = ComponentName(navController.context, NavigationCarAppService::class.java)
+                                val pm = navController.context.packageManager
+                                pm.setComponentEnabledSetting(
+                                    serviceName,
+                                    if(it) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                    PackageManager.DONT_KILL_APP
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
