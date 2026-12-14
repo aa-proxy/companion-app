@@ -49,7 +49,7 @@ class VecRoutingInterceptor(
                 val vecResult = runBlocking(Dispatchers.IO) {
                     VecBridge.restCall(
                         method = method,
-                        path = vecPath,
+                        path = if (vecPath == "/logs") transportPath else vecPath,
                         body = body,
                     )
                 }

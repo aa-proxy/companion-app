@@ -371,6 +371,7 @@ fun WasmStoreScreen(modifier: Modifier = Modifier) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         } else {
+        com.github.deadknight.aaproxycompanion.ui.console.RuntimeDiagnosticsPanel()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 enabled = !busy,

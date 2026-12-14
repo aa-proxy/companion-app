@@ -40,6 +40,15 @@ import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 interface WebApi {
+    @GET("logs")
+    suspend fun getLiveLogs(@Query("after") after: Long?, @Query("run_id") runId: String?, @Query("limit") limit: Int = 16): Response<ResponseBody>
+
+    @GET("wasm-hooks-runtime")
+    suspend fun getWasmRuntime(): Response<ResponseBody>
+
+    @GET("audio-source-test")
+    suspend fun getAudioSourceStatus(): Response<ResponseBody>
+
     // The proxy paths are intentionally unchanged (20 Nov 2026 main merge).
     @GET("wasm-hooks")
     suspend fun getWasmHooks(): Response<List<WasmHookInfoDto>>

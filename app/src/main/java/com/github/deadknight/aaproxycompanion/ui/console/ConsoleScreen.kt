@@ -73,7 +73,7 @@ fun ConsoleScreen(navController: NavController, consoleViewModel: ConsoleViewMod
     LaunchedEffect(scrollToBottomTrigger.longValue) {
         val list = when(selectedTab) {
             ConsoleTabDestination.AA_PROXY -> {
-                consoleMap["aa-proxy-rs.log"] ?: listOf()
+                consoleMap["aa-proxy-console.txt"] ?: consoleMap["aa-proxy-rs.log"] ?: listOf()
             }
             ConsoleTabDestination.MESSAGES -> {
                 consoleMap["messages"] ?: listOf()
@@ -81,7 +81,7 @@ fun ConsoleScreen(navController: NavController, consoleViewModel: ConsoleViewMod
         }
         if(list.isNotEmpty()) {
             coroutineScope.launch {
-                lazyListState.animateScrollToItem(list.size + 1)
+                lazyListState.animateScrollToItem(list.lastIndex)
             }
         }
     }
@@ -93,7 +93,7 @@ fun ConsoleScreen(navController: NavController, consoleViewModel: ConsoleViewMod
         ) {
             items(when(selectedTab) {
                 ConsoleTabDestination.AA_PROXY -> {
-                    consoleMap["aa-proxy-rs.log"] ?: listOf()
+                    consoleMap["aa-proxy-console.txt"] ?: consoleMap["aa-proxy-rs.log"] ?: listOf()
                 }
                 ConsoleTabDestination.MESSAGES -> {
                     consoleMap["messages"] ?: listOf()
@@ -199,7 +199,7 @@ fun ConsoleScreen(navController: NavController, consoleViewModel: ConsoleViewMod
 
 @Composable
 fun ConsoleAAProxyScreen(modifier: Modifier, navController: NavController, consoleViewModel: ConsoleViewModel = viewModel()) {
-    ConsoleScreen(navController, consoleViewModel, ConsoleTabDestination.AA_PROXY)
+    ProcessConsoleScreen(modifier, navController, consoleViewModel)
 }
 
 @Composable
