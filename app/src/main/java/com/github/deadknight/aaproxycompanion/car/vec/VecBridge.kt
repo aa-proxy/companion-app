@@ -40,7 +40,7 @@ object VecBridge {
 
     private data class ActiveRest(
         val ack: CompletableDeferred<VecProtocol.RestCallStatus>,
-        val result: CompletableDeferred<String>,
+        val result: CompletableDeferred<VecProtocol.RestCallResult>,
     )
 
     fun attach(sender: (ByteArray) -> Unit) {
@@ -87,7 +87,7 @@ object VecBridge {
                 }
 
                 Log.d(TAG, "REST result requestId=${result.requestId} payloadLen=${result.payload.length}")
-                activeRest?.result?.complete(result.payload)
+                activeRest?.result?.complete(result)
             }
 
             VecProtocol.OP_ON_TOPIC_EVENT -> {
@@ -147,11 +147,13 @@ object VecBridge {
                     error("VEC REST was not accepted. requestId=${ack.requestId} status=${ack.status}")
                 }
 
-                val resultPayload = withTimeout(timeoutMs) {
+                val result = withTimeout(timeoutMs) {
                     active.result.await()
                 }
-
-                parseHttpResult(resultPayload)
+                if (result.requestId != ack.requestId) {
+                    error("VEC REST result does not match acknowledged request")
+                }
+                parseHttpResult(result.payload)
             } catch (e: TimeoutCancellationException) {
                 throw IllegalStateException("VEC REST timeout for $method $path", e)
             } finally {

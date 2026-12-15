@@ -40,18 +40,23 @@ class VecRoutingInterceptor(
             requestBody.writeTo(buffer)
             buffer.readByteArray()
         } ?: ByteArray(0)
-        val body = bodyBytes.toString(Charsets.UTF_8)
+        val wasmUpload = method == "PUT" && vecPath.startsWith("/wasm-hooks/")
+        val wasmMutation = wasmUpload || (method == "DELETE" && vecPath.startsWith("/wasm-hooks/"))
+        // Never decode a WASM binary as UTF-8. Other oversized/non-text requests
+        // continue via the existing HTTP/BT route rather than fragmenting inbound AA frames.
+        val body = if (wasmUpload) "" else bodyBytes.toString(Charsets.UTF_8)
+        val textual = bodyBytes.size <= 8 * 1024 && bodyBytes.contentEquals(body.toByteArray(Charsets.UTF_8)) &&
+            request.body?.contentType()?.toString()?.startsWith("application/octet-stream") != true
+        val canVec = VecBridge.isReady() && (wasmUpload || textual) &&
+            (!wasmMutation || supportsWasmVecMutation())
 
-        if (VecBridge.isReady()) {
+        if (canVec) {
             try {
                 Log.d("VecRoutingInterceptor", "Routing via VEC: $method $vecPath bodyLen=${body.length}")
 
                 val vecResult = runBlocking(Dispatchers.IO) {
-                    VecBridge.restCall(
-                        method = method,
-                        path = if (vecPath == "/logs") transportPath else vecPath,
-                        body = body,
-                    )
+                    if (wasmUpload) uploadWasmViaVec(vecPath.substringAfterLast('/'), bodyBytes)
+                    else VecBridge.restCall(method = method, path = transportPath, body = body)
                 }
 
                 val responseCode = if (vecResult.status > 0) vecResult.status else {
@@ -82,6 +87,9 @@ class VecRoutingInterceptor(
                     .body(responseBodyBytes.toResponseBody(contentType))
                     .build()
             } catch (t: Throwable) {
+                // A lost mutation response is not proof that the operation failed.
+                // Do not automatically repeat a write through another transport.
+                if (method != "GET") throw IOException("VEC mutation outcome unknown; refresh before retrying", t)
                 Log.e("VecRoutingInterceptor", "VEC route failed, falling back to WS/HTTP then BT: ${t.message}", t)
             }
         }
@@ -97,6 +105,55 @@ class VecRoutingInterceptor(
         }
     }
 
+
+    private fun supportsWasmVecMutation(): Boolean = runCatching {
+        runBlocking(Dispatchers.IO) {
+            val result = VecBridge.restCall("GET", "/wasm-runtime-info")
+            if (!result.ok) return@runBlocking false
+            val features = JSONObject(result.body ?: "{}").optJSONArray("features") ?: return@runBlocking false
+            val names = (0 until features.length()).map { features.optString(it) }.toSet()
+            "vec-rest-v2" in names && "chunked-wasm-upload" in names
+        }
+    }.getOrDefault(false)
+
+    private suspend fun uploadWasmViaVec(name: String, bytes: ByteArray): VecBridge.VecHttpResult {
+        require(name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,122}\\.wasm"))) { "Invalid WASM filename" }
+        require(bytes.size in 8..(16 * 1024 * 1024)) { "Invalid WASM size" }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        suspend fun call(body: JSONObject): VecBridge.VecHttpResult =
+            VecBridge.restCall("POST", "/wasm-hooks-upload", body.toString())
+        fun checked(result: VecBridge.VecHttpResult): JSONObject {
+            if (!result.ok) throw IOException(result.error ?: "WASM upload rejected (${result.status})")
+            return JSONObject(result.body ?: throw IOException("Empty upload response"))
+        }
+        val begin = checked(call(JSONObject().put("op", "begin").put("name", name)
+            .put("size", bytes.size).put("sha256", sha)))
+        val id = begin.getString("id")
+        try {
+            require(id.matches(Regex("[0-9a-f]{32}"))) { "Invalid upload ID" }
+            val chunk = begin.getInt("chunk_bytes").coerceAtMost(8 * 1024)
+            require(chunk > 0 && begin.getInt("received") == 0) { "Invalid upload negotiation" }
+            var offset = 0
+            while (offset < bytes.size) {
+                val end = minOf(offset + chunk, bytes.size)
+                val data = android.util.Base64.encodeToString(bytes, offset, end - offset, android.util.Base64.NO_WRAP)
+                val reply = checked(call(JSONObject().put("op", "chunk").put("id", id)
+                    .put("offset", offset).put("data", data)))
+                if (reply.getInt("received") != end) throw IOException("Unexpected WASM upload offset")
+                offset = end
+            }
+            val finish = call(JSONObject().put("op", "finish").put("id", id))
+            val result = checked(finish)
+            if (result.getString("sha256") != sha || result.getInt("size") != bytes.size) {
+                throw IOException("WASM upload verification failed")
+            }
+            return finish
+        } catch (t: Throwable) {
+            runCatching { call(JSONObject().put("op", "abort").put("id", id)) }
+            throw t
+        }
+    }
 
     private fun buildBtRequestHeaders(request: okhttp3.Request): Map<String, String> {
         val headers = request.headers.toMultimap()

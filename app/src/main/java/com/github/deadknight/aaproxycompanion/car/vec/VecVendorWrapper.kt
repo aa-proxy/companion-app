@@ -12,7 +12,7 @@ class VecVendorWrapper(
     fun open() {
         val callback = object : VecVendorManager.InterfaceC0046a {
             override fun a(vendorManager: VecVendorManager, data: ByteArray) {
-                onLog("VEC RX ${data.size} bytes${data.toLogHexSuffix()}")
+                onLog("VEC RX ${data.size} bytes${data.toSafeVecLogSuffix()}")
                 onBytes(data)
             }
         }
@@ -24,7 +24,7 @@ class VecVendorWrapper(
     }
 
     fun send(data: ByteArray) {
-        onLog("VEC TX ${data.size} bytes${data.toLogHexSuffix()}")
+        onLog("VEC TX ${data.size} bytes${data.toSafeVecLogSuffix()}")
         manager.sendData(data)
     }
 
@@ -55,3 +55,12 @@ fun ByteArray.toLogHexSuffix(maxBytes: Int = 256): String =
     } else {
         ""
     }
+
+private fun ByteArray.toSafeVecLogSuffix(): String {
+    if (size >= 2 && (this[0].toInt() and 0xff) == VecProtocol.VERSION) {
+        val opcode = this[1].toInt() and 0xff
+        if (opcode == VecProtocol.OP_REST_CALL || opcode == VecProtocol.OP_REST_CALL_SYNC ||
+            opcode == VecProtocol.OP_REST_CALL_REPLY || opcode == VecProtocol.OP_REST_CALL_RESULT) return ""
+    }
+    return toLogHexSuffix()
+}
