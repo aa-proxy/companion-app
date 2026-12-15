@@ -464,11 +464,12 @@ fun RootScreen() {
 
     val versionViewModel: VersionViewModel = viewModel()
     val appVersion = versionViewModel.appVersion.collectAsStateWithLifecycle().value
-    val checkAppUpdate = SettingsCache.getSetting(LocalContext.current, SETTINGS_KEYS.CHECK_APP_UPDATE).toBoolean()
+    val updateContext = LocalContext.current.applicationContext
+    val checkAppUpdate = SettingsCache.getSetting(updateContext, SETTINGS_KEYS.CHECK_APP_UPDATE).toBoolean()
     val showVersionDialog = remember { mutableStateOf(false) }
     if(checkAppUpdate) {
         LaunchedEffect(Unit) {
-            versionViewModel.getVersionInfo()
+            versionViewModel.getVersionInfo(updateContext, includeBinary = false)
         }
         LaunchedEffect(appVersion.value) {
             if (versionViewModel.isAppVersionOlder())

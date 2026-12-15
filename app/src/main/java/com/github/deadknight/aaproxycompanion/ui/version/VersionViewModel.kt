@@ -27,6 +27,9 @@ import com.github.deadknight.aaproxycompanion.ui.settings.SettingsCache
 import com.github.deadknight.aaproxycompanion.ui.shared.AppVersion
 import com.github.deadknight.aaproxycompanion.ui.shared.BinaryDownloader
 import com.github.deadknight.aaproxycompanion.ui.shared.ComposableLifecycleHandler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,7 +98,16 @@ class VersionViewModel : ViewModel() {
 
     private val _isDownloading = MutableStateFlow(mutableStateOf(false))
     val isDownloading = _isDownloading.asStateFlow()
-    val downloader = BinaryDownloader(isDownloading = _isDownloading)
+    var downloader = BinaryDownloader(isDownloading = _isDownloading)
+        private set
+    private var apkCheckJob: Job? = null
+    private var binaryCheckJob: Job? = null
+    private val _apkReady = mutableStateOf(false)
+    private val _binaryReady = mutableStateOf(false)
+    val binaryReady = _binaryReady
+    val apkStatus = mutableStateOf("")
+    val binaryStatus = mutableStateOf("")
+    private var updateContext: Context? = null
 
     private val _openUnknownSourcesSettings = MutableSharedFlow<Unit>()
     val openUnknownSourcesSettings = _openUnknownSourcesSettings.asSharedFlow()
@@ -126,76 +138,69 @@ class VersionViewModel : ViewModel() {
         SettingsCache.setSetting(navController.context, key, value)
     }
 
-    fun getVersionInfo() {
-        clearState()
-
-        _updateList.value.clear()
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = WService.call {
-                WService.instance().vemApi.getSwUpdate()
-            }
-            when (result) {
-                is ServiceResult.Success -> {
-                    _versionList.value.addAll(result.value)
-                    if(result.value.isNotEmpty()) {
-                        _versionToWork.value.value = result.value.first()
-                        _updateList.value.addAll(result.value.first().assets)
-                    }
-                    if(WService.instance().hasConnection()) {
-                        val resultBinaryVersion = WService.call {
-                            WService.instance().webApi.getVersion()
-                        }
-                        when (resultBinaryVersion) {
-                            is ServiceResult.Success -> {
-                                val resultAppVersion = WService.call {
-                                    WService.instance().vemApi.getAppVersion()
-                                }
-                                when (resultAppVersion) {
-                                    is ServiceResult.Success -> {
-                                        _appVersion.value.value = resultAppVersion.value
-                                        _isLoading.value.value = false
-                                    }
-                                    else -> {
-                                        _isLoading.value.value = false
-                                        error.value.value = true
-                                    }
-                                }
-                                _version.value.value = resultBinaryVersion.value
-                                _isLoading.value.value = false
-                            }
-
-                            else -> {
-                                _isLoading.value.value = false
-                                error.value.value = true
-                            }
-                        }
-                    }
-                    else {
-                        val resultAppVersion = WService.call {
-                            WService.instance().vemApi.getAppVersion()
-                        }
-                        when (resultAppVersion) {
-                            is ServiceResult.Success -> {
-                                _appVersion.value.value = resultAppVersion.value
-                                _isLoading.value.value = false
-                            }
-                            else -> {
-                                _isLoading.value.value = false
-                                error.value.value = true
-                            }
-                        }
-                    }
-                }
-                else -> {
+    fun getVersionInfo(context: Context = navController.context, includeBinary: Boolean = true) {
+        if (_isDownloading.value.value || (_isLoading.value.value && apkCheckJob?.isActive != true)) return
+        val appContext = context.applicationContext
+        updateContext = appContext
+        apkCheckJob?.cancel()
+        _apkReady.value = false
+        _appVersion.value.value = AppVersionInfo("", "", "", "")
+        apkStatus.value = "Checking APK updates…"
+        if (includeBinary) clearState()
+        apkCheckJob = viewModelScope.launch {
+            try {
+                _appVersion.value.value = DirectAppUpdates.fetch(appContext)
+                _apkReady.value = true
+                apkStatus.value = ""
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                apkStatus.value = "APK update check failed: ${e.message ?: "network error"}"
+            } finally {
+                if (kotlin.coroutines.coroutineContext[Job]?.isActive == true && includeBinary)
                     _isLoading.value.value = false
-                    error.value.value = true
-                }
             }
+        }
+        if (!includeBinary) return
+
+        binaryCheckJob?.cancel()
+        _binaryReady.value = false
+        _versionList.value.clear()
+        _updateList.value.clear()
+        _versionToWork.value.value = null
+        _selectedDevice.value.value = null
+        _version.value.value = Version("")
+        if (!WService.instance().hasConnection()) {
+            binaryStatus.value = "Connect to AAP to check binary updates."
+            return
+        }
+        binaryStatus.value = "Checking binary updates…"
+        binaryCheckJob = viewModelScope.launch {
+            try {
+                val releases = WService.call(errorHandled = true) { WService.instance().vemApi.getSwUpdate() }
+                ensureActive()
+                val device = WService.call(errorHandled = true) { WService.instance().webApi.getVersion() }
+                ensureActive()
+                if (releases is ServiceResult.Success && device is ServiceResult.Success &&
+                    releases.value.isNotEmpty() && device.value.version.isNotBlank()) {
+                    _versionList.value.addAll(releases.value)
+                    _versionToWork.value.value = releases.value.first()
+                    _updateList.value.addAll(releases.value.first().assets)
+                    _version.value.value = device.value
+                    _binaryReady.value = true
+                    binaryStatus.value = ""
+                } else {
+                    binaryStatus.value = "Binary update check unavailable. Recheck after connecting to AAP."
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { binaryStatus.value = "Binary update check failed." }
         }
     }
 
     fun startAppUpdate() {
+        if (_isLoading.value.value || !isAppVersionOlder()) return
         clearState()
+        downloader = BinaryDownloader(client = DirectAppUpdates.client(navController.context.applicationContext),
+            isDownloading = _isDownloading)
 
         var url = ""
         val isOnBetaChannel = SettingsCache.getSetting(navController.context, SETTINGS_KEYS.APP_BETA_CHANNEL).toBoolean()
@@ -228,7 +233,9 @@ class VersionViewModel : ViewModel() {
     }
 
     fun startUpdate() {
+        if (_isLoading.value.value || !isBinaryVersionOlder() || !WService.instance().hasConnection()) return
         clearState()
+        downloader = BinaryDownloader(isDownloading = _isDownloading)
 
         val versionToDownload = versionToWork.value.value?.version.toString()
         val foundVersion = versionList.value.find {
@@ -296,6 +303,7 @@ class VersionViewModel : ViewModel() {
     }
 
     fun isBinaryVersionOlder(): Boolean {
+        if (!_binaryReady.value) return false
         try {
             val deviceVersion = AppVersion.parse(_version.value.value.version)
             val netVersion = AppVersion.parse(_versionToWork.value.value?.version.toString())
@@ -312,16 +320,18 @@ class VersionViewModel : ViewModel() {
     }
 
     fun isAppVersionOlder(): Boolean {
+        if (!_apkReady.value) return false
+        val context = updateContext ?: return false
         try {
             val appVersion = AppVersion.parse(BuildConfig.VERSION_NAME)
             val latestAppVersion = AppVersion.parse(_appVersion.value.value.version)
             val latestBetaAppVersion = AppVersion.parse(_appVersion.value.value.betaVersion)
 
-            val isOnBetaChannel = SettingsCache.getSetting(navController.context, SETTINGS_KEYS.APP_BETA_CHANNEL).toBoolean()
+            val isOnBetaChannel = SettingsCache.getSetting(context, SETTINGS_KEYS.APP_BETA_CHANNEL).toBoolean()
             if(isOnBetaChannel)
-                return latestBetaAppVersion > appVersion
+                return _appVersion.value.value.betaUrl.startsWith("https://") && latestBetaAppVersion > appVersion
             else
-                return latestAppVersion > appVersion
+                return _appVersion.value.value.url.startsWith("https://") && latestAppVersion > appVersion
         }
         catch (ex: Exception) {
             return false
@@ -373,18 +383,11 @@ class VersionViewModel : ViewModel() {
     }
 
     fun isUpToDate(): Boolean {
-        try {
-            val deviceVersion = AppVersion.parse(_version.value.value.version)
-            val latestVersion = AppVersion.parse(_versionList.value.firstOrNull()?.version.toString())
-
-            val appVersion = AppVersion.parse(BuildConfig.VERSION_NAME)
-            val latestAppVersion = AppVersion.parse(_appVersion.value.value.version)
-
-            return (latestVersion == deviceVersion && appVersion == latestAppVersion)
-        }
-        catch (ex: Exception) {
-            return false
-        }
+        if (!_apkReady.value) return false
+        val context = updateContext ?: return false
+        val beta = SettingsCache.getSetting(context, SETTINGS_KEYS.APP_BETA_CHANNEL).toBoolean()
+        val latest = if (beta) _appVersion.value.value.betaVersion else _appVersion.value.value.version
+        return latest.isNotBlank() && AppVersion.parse(BuildConfig.VERSION_NAME) == AppVersion.parse(latest)
     }
 
     fun onApkDownloaded(file: File) {
@@ -475,6 +478,6 @@ class VersionViewModel : ViewModel() {
     }
 
     fun stopLoading() {
-        _isLoading.value.value = false
+        downloader.cancel()
     }
 }

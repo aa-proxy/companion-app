@@ -27,3 +27,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "AA Proxy Companion"
 include ':app', ':bootstrap'
+include ':security-core'

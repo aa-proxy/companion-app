@@ -176,7 +176,6 @@ fun VersionScreen(modifier: Modifier, navController: NavController, versionViewM
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                             onClick = {
                                 versionViewModel.stopLoading()
-                                versionViewModel.downloader.cancel()
                             }
                         ) {
                             Text(text = stringResource(R.string.cancel))
@@ -196,7 +195,7 @@ fun VersionScreen(modifier: Modifier, navController: NavController, versionViewM
                     Text(text = stringResource(R.string.error))
                 },
                 text = {
-                    Text(text = stringResource(R.string.no_connection_cannot_fetch_data))
+                    Text(text = progressText.value.ifBlank { stringResource(R.string.no_connection_cannot_fetch_data) })
                 },
                 dismissButton = {
                 },

@@ -158,6 +158,7 @@ fun VersionScreen(modifier: Modifier, navController: NavController, versionViewM
                 Button(
                     modifier = Modifier.padding(0.dp, 0.dp, 0.dp, 8.dp)
                         .align(Alignment.CenterHorizontally),
+                    enabled = versionViewModel.binaryReady.value,
                     onClick = { showBoardDialog.value = true })
                 {
                     if(selectedDevice.value == null)
@@ -180,7 +181,7 @@ fun VersionScreen(modifier: Modifier, navController: NavController, versionViewM
                 if(versionViewModel.isUpToDate()) {
                     Text(
                         modifier = Modifier.align(Alignment.CenterHorizontally),
-                        text = stringResource(R.string.up_to_date),
+                        text = "APK is up to date",
                     )
                 }
 
@@ -197,22 +198,28 @@ fun VersionScreen(modifier: Modifier, navController: NavController, versionViewM
                 )
                 Text(
                     modifier = Modifier.align(Alignment.CenterHorizontally),
-                    text = stringResource(R.string.latest_binary_x, version.value.version),
+                    text = if (versionViewModel.binaryReady.value) stringResource(R.string.latest_binary_x, version.value.version)
+                        else versionViewModel.binaryStatus.value,
                 )
 
+                if (versionViewModel.apkStatus.value.isNotBlank()) {
+                    Text(modifier = Modifier.align(Alignment.CenterHorizontally), text = versionViewModel.apkStatus.value)
+                }
                 Row(modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     TextButton(
                         modifier = Modifier.padding(0.dp, 0.dp, 8.dp, 0.dp),
+                        enabled = versionViewModel.binaryReady.value,
                         onClick = { showChangelogDialog.value = true }) {
                         Text(text = stringResource(R.string.changelog))
                     }
-                    TextButton(onClick = { showVersionDialog.value = true }) {
+                    TextButton(enabled = versionViewModel.binaryReady.value, onClick = { showVersionDialog.value = true }) {
                         Text(text = stringResource(R.string.downgrade))
                     }
                 }
             }
             Button(
                 modifier = Modifier.fillMaxWidth(),
+                enabled = !isLoading.value,
                 onClick = {
                     versionViewModel.getVersionInfo()
                 }
@@ -224,7 +231,7 @@ fun VersionScreen(modifier: Modifier, navController: NavController, versionViewM
             ) {
                 Button(
                     modifier = Modifier.weight(1.0f).padding(0.dp, 0.dp, 8.dp, 0.dp),
-                    enabled = selectedDevice.value != null && versionViewModel.isBinaryVersionOlder(),
+                    enabled = !isLoading.value && selectedDevice.value != null && versionViewModel.isBinaryVersionOlder(),
                     onClick = {
                         versionViewModel.startUpdate()
                     }
@@ -233,7 +240,7 @@ fun VersionScreen(modifier: Modifier, navController: NavController, versionViewM
                 }
                 Button(
                     modifier = Modifier.weight(1.0f),
-                    enabled = versionViewModel.isAppVersionOlder(),
+                    enabled = !isLoading.value && versionViewModel.isAppVersionOlder(),
                     onClick = {
                         versionViewModel.startAppUpdate()
                     }

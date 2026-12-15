@@ -18,6 +18,7 @@ class BinaryDownloader(
     private val client: OkHttpClient = OkHttpClient(),
     var isDownloading: MutableStateFlow<MutableState<Boolean>>,
     private val maxBytes: Long = 1024L * 1024L * 1024L,
+    private val verifyBeforePublish: (File) -> Unit,
 ) {
     private val lock = Any()
     private var active: Transfer? = null
@@ -107,6 +108,8 @@ class BinaryDownloader(
                 if (downloaded == 0L) throw IOException("Downloaded file is empty")
                 if (total != null && downloaded != total) throw IOException("Incomplete download")
             }
+            transfer.checkCancelled()
+            verifyBeforePublish(temporary)
             synchronized(lock) {
                 transfer.checkCancelled()
                 // Same-directory atomic replacement. Never delete the old file first.
