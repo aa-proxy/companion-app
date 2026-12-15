@@ -88,6 +88,12 @@ object Destinations {
         override var subTitle: Int = R.string.empty
     }
 
+    object WasmApps : Destination {
+        override val route = "wasmapps"
+        override var title = R.string.wasm_apps
+        override var subTitle = R.string.empty
+    }
+
     object WasmStore : Destination {
         override val route = "wasmstore"
         override var title = R.string.wasm_store
@@ -156,6 +162,7 @@ object Destinations {
                     DisplayInjection.route to DisplayInjection,
                     Overlay.route to Overlay,
                     WasmStore.route to WasmStore,
+                    WasmApps.route to WasmApps,
                     MediaTap.route to MediaTap,
                     BluetoothDevices.route to BluetoothDevices,
                 )

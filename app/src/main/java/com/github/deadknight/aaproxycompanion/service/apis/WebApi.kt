@@ -40,6 +40,12 @@ import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 interface WebApi {
+    @GET("app-services/registrations")
+    suspend fun wasmUiRegistrations(): Response<ResponseBody>
+
+    @POST("app-services/frame")
+    suspend fun wasmUiFrame(@Body frame: RequestBody): Response<ResponseBody>
+
     @GET("logs")
     suspend fun getLiveLogs(@Query("after") after: Long?, @Query("run_id") runId: String?, @Query("limit") limit: Int = 16): Response<ResponseBody>
 
