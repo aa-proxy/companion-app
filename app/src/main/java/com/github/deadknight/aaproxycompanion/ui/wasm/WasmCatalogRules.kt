@@ -29,12 +29,16 @@ internal object WasmCatalogRules {
 
     fun validWasm(bytes: ByteArray): Boolean = wasmFormat(bytes) != null
 
-    private val numericVersion = Regex("(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})")
+    private val numericVersion = Regex("(0|[1-9][0-9]{0,5})(\\.(0|[1-9][0-9]{0,5})){2,3}")
     fun versionAtLeast(actual: String, minimum: String): Boolean {
         if (!numericVersion.matches(actual) || !numericVersion.matches(minimum)) return false
         val a = actual.split('.').map { it.toInt() }
         val b = minimum.split('.').map { it.toInt() }
-        for (i in 0..2) if (a[i] != b[i]) return a[i] > b[i]
+        for (i in 0..3) {
+            val av = a.getOrElse(i) { 0 }
+            val bv = b.getOrElse(i) { 0 }
+            if (av != bv) return av > bv
+        }
         return true
     }
 }

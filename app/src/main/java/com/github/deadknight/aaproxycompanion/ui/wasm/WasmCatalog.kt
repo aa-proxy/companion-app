@@ -73,7 +73,7 @@ internal fun WasmCatalogEntry.checkCompatibility(
     if (wasmFormat != null && (wasmFormat !in setOf("core", "component") || wasmFormat !in runtime.wasmFormats))
         throw IOException("Unsupported WASM format")
     if (minProxyVersion != null && !WasmCatalogRules.versionAtLeast(runtime.proxyVersion, minProxyVersion))
-        throw IOException("Requires aa-proxy-rs $minProxyVersion or newer")
+        throw IOException("Requires aa-proxy-rs $minProxyVersion or newer (device reports ${runtime.proxyVersion})")
     if (listOf(witPackage, witWorld, witApiVersion, witSha256).any { it != null }) {
         if (witPackage.isNullOrBlank() || witWorld.isNullOrBlank() || witApiVersion.isNullOrBlank() ||
             witSha256 == null || !WasmCatalogRules.validHash(witSha256) ||
