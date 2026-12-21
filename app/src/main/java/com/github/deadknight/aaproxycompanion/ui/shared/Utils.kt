@@ -58,6 +58,7 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 import javax.net.SocketFactory
@@ -205,11 +206,18 @@ fun <K, V> Map<K, V>.toMutableStateMap(): SnapshotStateMap<K, V> {
     return stateMap
 }
 
+/**
+ * The current time for the proxy's /set-time (RFC 3339). Unlike OffsetDateTime.toString(), this
+ * always has the seconds, which the proxy's parser requires.
+ */
+fun currentTimeForProxy(): String =
+    OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+
 fun setTime(lifecycleScope: CoroutineScope, context: Context) {
     if(WService.instance().hasConnection()) {
         lifecycleScope.launch(Dispatchers.IO) {
             val result = WService.call {
-                WService.instance().webApi.setTime(OffsetDateTime.now().toString())
+                WService.instance().webApi.setTime(currentTimeForProxy())
             }
             when(result) {
                 is ServiceResult.Success -> {}
