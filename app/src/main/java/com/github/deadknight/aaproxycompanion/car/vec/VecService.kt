@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.github.deadknight.aaproxycompanion.R
+import com.github.deadknight.aaproxycompanion.ui.shared.currentTimeForProxy
 
 class VecService : Service() {
     private var client: VecClient? = null
@@ -98,6 +99,10 @@ class VecService : Service() {
                     sendRaw(payload)
                 }
                 sendPing("hello from android")
+                // Boards without an RTC run with a 1970 clock until the time is set. Over
+                // Wi-Fi/HTTP that comes ~10 s after Android Auto started, too late e.g. for
+                // the proxy's day/night map theme (night_mode = "auto"), so set it here.
+                sendRestCall("POST", "/set-time", currentTimeForProxy())
             },
             onBytes = { bytes ->
                 handleIncoming(bytes)
