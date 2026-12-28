@@ -310,7 +310,9 @@ class BluetoothDevicesViewModel : ViewModel() {
                 BtBridge.clearBtSetupSkipped(context)
                 _selectedConfiguredAddress.value = address
                 pendingSelectedAddressForClose = address
-                BtBridge.ensureConnected(context.applicationContext)
+                viewModelScope.launch(Dispatchers.IO) {
+                    BtBridge.reconnectForDeviceSelection(context.applicationContext)
+                }
             }
 
             Destinations.BluetoothDevices.Mode.CONFIG_ENTRY -> {

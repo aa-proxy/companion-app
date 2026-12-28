@@ -15,6 +15,7 @@ import android.util.Log
 import com.github.deadknight.aaproxycompanion.MainActivity
 import com.github.deadknight.aaproxycompanion.service.apis.models.SETTINGS_KEYS
 import com.github.deadknight.aaproxycompanion.ui.settings.SettingsCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,6 +69,7 @@ object BtBridge {
     private const val COMPANION_SPP_RFCOMM_CHANNEL = 24
     private const val AUTH_CONTEXT = "aa-proxy-companion-bt-auth-v1"
     private const val AUTH_TOKEN_BYTES = 32
+    private const val MAX_FRAME_LEN = 8 * 1024 * 1024
 
     sealed class BtAuthUiState {
         object Idle : BtAuthUiState()
@@ -268,9 +270,24 @@ object BtBridge {
         path: String,
         headers: Map<String, String> = emptyMap(),
         bodyBytes: ByteArray = ByteArray(0),
+    ): BtHttpResult = try {
+        restCallUnchecked(method, path, headers, bodyBytes)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        throw e
+    } catch (e: Exception) {
+        throw IOException("BT REST call failed: ${e.javaClass.simpleName}", e)
+    }
+
+    private suspend fun restCallUnchecked(
+        method: String,
+        path: String,
+        headers: Map<String, String>,
+        bodyBytes: ByteArray,
     ): BtHttpResult {
         if (!isReady()) {
-            throw IllegalStateException("Classic BT is not connected")
+            throw IOException("Classic BT is not connected")
         }
 
         val payload = JSONObject()
@@ -312,6 +329,17 @@ object BtBridge {
         )
     }
 
+    suspend fun reconnectForDeviceSelection(context: Context) {
+        val appContext = context.applicationContext
+        withContext(Dispatchers.IO) {
+            while (connecting.get()) {
+                delay(50L)
+            }
+            markDisconnected()
+        }
+        ensureConnected(appContext)
+    }
+
     fun subscribeTopic(topic: String) {
         if (!subscribedTopics.add(topic)) {
             return
@@ -348,6 +376,10 @@ object BtBridge {
         payload: ByteArray,
         timeoutMillis: Long = 30_000L,
     ): Frame {
+        val frameLen = 1 + 1 + 8 + payload.size
+        if (frameLen > MAX_FRAME_LEN) {
+            throw IOException("BT request frame exceeds $MAX_FRAME_LEN bytes")
+        }
         val id = requestIds.getAndIncrement()
         val deferred = kotlinx.coroutines.CompletableDeferred<Frame>()
         pending[id] = deferred
@@ -650,11 +682,15 @@ object BtBridge {
     private fun readFrame(input: BufferedInputStream): Frame {
         val lenBytes = input.readExactly(4)
         val frameLen = ByteBuffer.wrap(lenBytes).order(ByteOrder.LITTLE_ENDIAN).int
-        require(frameLen >= 10) { "Invalid frame length $frameLen" }
+        if (frameLen !in 10..MAX_FRAME_LEN) {
+            throw IOException("Invalid BT frame length $frameLen")
+        }
         val frameBytes = input.readExactly(frameLen)
         val buffer = ByteBuffer.wrap(frameBytes).order(ByteOrder.LITTLE_ENDIAN)
         val version = buffer.get()
-        require(version == VERSION) { "Unsupported BT protocol version $version" }
+        if (version != VERSION) {
+            throw IOException("Unsupported BT protocol version $version")
+        }
         val op = buffer.get()
         val requestId = buffer.long
         val payload = ByteArray(buffer.remaining())
