@@ -70,6 +70,10 @@ import java.time.format.FormatStyle
 var StopBt = false
 
 class ConfigViewModel : ViewModel() {
+    companion object {
+        const val SECTION_ARGUMENT = "config_section"
+    }
+
     private val _originalConfigJson = MutableStateFlow(mutableStateOf(ConfigValuesFlat()))
     val originalConfigJson = _originalConfigJson.asStateFlow()
 

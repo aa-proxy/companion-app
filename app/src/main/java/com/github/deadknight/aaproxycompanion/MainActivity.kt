@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -86,6 +87,7 @@ import com.github.deadknight.aaproxycompanion.ui.console.ConsoleTabDestination
 import com.github.deadknight.aaproxycompanion.ui.crashreports.CrashReportsScreen
 import com.github.deadknight.aaproxycompanion.ui.displayinjection.DisplayInjectionScreen
 import com.github.deadknight.aaproxycompanion.ui.ev.EvScreen
+import com.github.deadknight.aaproxycompanion.ui.aa.HdmiScreen
 import com.github.deadknight.aaproxycompanion.ui.mediatap.MediaTapPlayerScreen
 import com.github.deadknight.aaproxycompanion.ui.wasm.WasmStoreScreen
 import com.github.deadknight.aaproxycompanion.ui.wasm.WasmAppsScreen
@@ -115,6 +117,11 @@ private const val PERMISSION_CAR_VENDOR_EXTENSION =
 data class BusData(
     val wifiSwitch: String,
     val wifiData: String
+)
+
+data class ConfigSection(
+    val key: String,
+    val title: String,
 )
 
 object UploadEventBus {
@@ -449,6 +456,8 @@ object RootScreenValues {
     var toolbarTitle: MutableState<String> = mutableStateOf("")
     var toolbarSubtitle: MutableState<String> = mutableStateOf("")
     var rootActions: MutableState<@Composable (() -> Unit)?> = mutableStateOf(null)
+    var configSections: MutableState<List<ConfigSection>> = mutableStateOf(emptyList())
+    var configSectionMenuOpen: MutableState<Boolean> = mutableStateOf(false)
 }
 
 var requestBluetoothPermissionLauncher: ActivityResultLauncher<Array<String>>? = null
@@ -528,6 +537,7 @@ fun RootScreen() {
                 || currentRoute == Destinations.WasmStore.route
                 || currentRoute == Destinations.WasmApps.route
                 || currentRoute == Destinations.DisplayInjection.route
+                || currentRoute == Destinations.Hdmi.route
                 || currentRoute == Destinations.MediaTap.route
                 || currentRoute == Destinations.BluetoothDevices.route) {
                 CenterAlignedTopAppBar(
@@ -564,18 +574,18 @@ fun RootScreen() {
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    /*navigationIcon = {
-                        if (navController.previousBackStackEntry != null) {
+                    navigationIcon = {
+                        if (currentRoute == TabDestination.CONFIG.route) {
                             IconButton(onClick = {
-                                navController.navigateUp()
+                                RootScreenValues.configSectionMenuOpen.value = true
                             }) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = null
+                                    imageVector = Icons.Default.List,
+                                    contentDescription = stringResource(R.string.config_menu)
                                 )
                             }
                         }
-                    },*/
+                    },
                     actions = {
                         RootScreenValues.rootActions.value?.invoke()
                     }
@@ -618,6 +628,7 @@ fun RootScreen() {
                 || currentRoute == Destinations.WasmStore.route
                 || currentRoute == Destinations.WasmApps.route
                 || currentRoute == Destinations.DisplayInjection.route
+                || currentRoute == Destinations.Hdmi.route
                 || currentRoute == Destinations.MediaTap.route
                 || currentRoute == Destinations.BluetoothDevices.route) {
 
@@ -726,6 +737,7 @@ fun AppNavHost(
         composable(Destinations.SDRUIProfiles.route) { SdrUiProfilesScreen(modifier, navController) }
         composable(Destinations.CrashReporter.route) { CrashReportsScreen(modifier, navController) }
         composable(Destinations.DisplayInjection.route) { DisplayInjectionScreen(modifier, navController) }
+        composable(Destinations.Hdmi.route) { HdmiScreen(modifier, navController) }
         composable(Destinations.Overlay.route) { OverlayScreen(modifier) }
         composable(Destinations.WasmStore.route) { WasmStoreScreen(modifier) }
         composable(Destinations.WasmApps.route) { WasmAppsScreen(modifier) }

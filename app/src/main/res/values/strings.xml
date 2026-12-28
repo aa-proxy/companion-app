@@ -297,6 +297,8 @@
     <string name="got_it">Got it</string>
     <string name="battery_setter">Battery Setter</string>
     <string name="sdr_related">SDR related</string>
+    <string name="hdmi">HDMI</string>
+    <string name="hdmi_settings">HDMI settings</string>
     <string name="cannot_get_crashes">Cannot get crashes</string>
     <string name="cannot_get_crash_file">Cannot get crash file</string>
     <string name="failed_to_delete_crash_file">Failed to delete crash file</string>

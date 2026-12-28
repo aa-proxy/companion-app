@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,13 +31,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.github.deadknight.aaproxycompanion.ConfigSection
 import com.github.deadknight.aaproxycompanion.R
+import com.github.deadknight.aaproxycompanion.RootScreenValues
 import com.github.deadknight.aaproxycompanion.service.WService
 import com.github.deadknight.aaproxycompanion.ui.Destinations
 import com.github.deadknight.aaproxycompanion.ui.navigate
@@ -74,6 +80,30 @@ fun ConfigScreen(modifier: Modifier, navController: NavController, configViewMod
     val errorStr = configViewModel.errorStr.collectAsStateWithLifecycle()
     val successDialog = configViewModel.successDialog.collectAsStateWithLifecycle()
     var lastFilter by configViewModel.lastFilter.collectAsStateWithLifecycle().value
+    val lazyListState = rememberLazyListState()
+    var selectedSectionTarget by remember { mutableStateOf<String?>(null) }
+    val sectionTarget = selectedSectionTarget
+        ?: navController.currentBackStackEntry
+            ?.arguments
+            ?.getString(ConfigViewModel.SECTION_ARGUMENT)
+
+    LaunchedEffect(sectionTarget, config.value.size) {
+        if (sectionTarget != null) {
+            val sectionIndex = config.value.indexOfFirst {
+                it.key == sectionTarget || it.title == sectionTarget
+            }
+            if (sectionIndex >= 0) {
+                lazyListState.animateScrollToItem(sectionIndex + 1)
+                navController.currentBackStackEntry?.arguments?.remove(ConfigViewModel.SECTION_ARGUMENT)
+            }
+        }
+    }
+
+    LaunchedEffect(config.value.size) {
+        RootScreenValues.configSections.value = config.value.mapNotNull { entry ->
+            entry.title?.let { title -> ConfigSection(entry.key, title) }
+        }
+    }
 
     val window = navController.context.findActivity().window
     if(isLoading.value.value) {
@@ -102,7 +132,8 @@ fun ConfigScreen(modifier: Modifier, navController: NavController, configViewMod
 
     Box(modifier = modifier.then(Modifier.fillMaxSize())) {
         LazyColumn(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            state = lazyListState,
         ) {
             stickyHeader {
                 Surface(
@@ -341,6 +372,18 @@ fun ConfigScreen(modifier: Modifier, navController: NavController, configViewMod
                 }
             }
         }
+        if (RootScreenValues.configSectionMenuOpen.value) {
+            ConfigSectionSheet(
+                sections = RootScreenValues.configSections.value,
+                onDismiss = {
+                    RootScreenValues.configSectionMenuOpen.value = false
+                },
+                onSelect = { section ->
+                    RootScreenValues.configSectionMenuOpen.value = false
+                    selectedSectionTarget = section.key
+                },
+            )
+        }
         if(isLoading.value.value) {
             Box(modifier = modifier.fillMaxSize().clickable {  }) {
                 Column(
@@ -481,6 +524,41 @@ fun ConfigScreen(modifier: Modifier, navController: NavController, configViewMod
                     }
                 }
             })*/
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConfigSectionSheet(
+    sections: List<ConfigSection>,
+    onDismiss: () -> Unit,
+    onSelect: (ConfigSection) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Text(
+                "Configuration sections",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (sections.isEmpty()) {
+                Text("No configuration sections available.")
+            } else {
+                sections.forEach { section ->
+                    Text(
+                        text = section.title,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(section) }
+                            .padding(vertical = 14.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+        }
     }
 }
 

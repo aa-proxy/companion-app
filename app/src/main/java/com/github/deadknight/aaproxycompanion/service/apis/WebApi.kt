@@ -5,6 +5,7 @@ import com.github.deadknight.aaproxycompanion.displayinjection.DisplayInjectionS
 import com.github.deadknight.aaproxycompanion.displayinjection.InjectDisplayProfile
 import com.github.deadknight.aaproxycompanion.service.apis.models.BatteryData
 import com.github.deadknight.aaproxycompanion.service.apis.models.BtDevicesResponse
+import com.github.deadknight.aaproxycompanion.service.apis.models.HdmiSettings
 import com.github.deadknight.aaproxycompanion.service.apis.models.BtRemoveDeviceResponse
 import com.github.deadknight.aaproxycompanion.service.apis.models.C
 import com.github.deadknight.aaproxycompanion.service.apis.models.ConfigJson
@@ -155,7 +156,15 @@ interface WebApi {
     suspend fun getLastBatteryData(): Response<BatteryData?>
 
     @GET("battery-status")
-    suspend fun getBatteryRuntimeStatus(@Query("includeRuntime") includeRuntime: String = "1"): Response<com.github.deadknight.aaproxycompanion.service.apis.models.BatteryRuntimeStatus>
+    suspend fun getBatteryRuntimeStatus(
+        @Query("includeRuntime") includeRuntime: String = "1",
+    ): Response<com.github.deadknight.aaproxycompanion.service.apis.models.BatteryRuntimeStatus>
+
+    @GET("hdmi")
+    suspend fun getHdmiSettings(): Response<HdmiSettings?>
+
+    @PUT("hdmi")
+    suspend fun putHdmiSettings(@Body settings: HdmiSettings): Response<HdmiSettings?>
 
     @POST("battery")
     suspend fun postBatteryData(@Body data: RequestBody): Response<Unit>

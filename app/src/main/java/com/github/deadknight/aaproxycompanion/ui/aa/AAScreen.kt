@@ -69,9 +69,9 @@ fun AAScreen(modifier: Modifier, navController: NavController, evViewModel: AAVi
             HorizontalDivider()
             Text(
                 modifier = Modifier.padding(0.dp, 4.dp, 0.dp, 0.dp),
-                text = lastBatteryData.value?.batteryLevelPercentage?.takeIf { it.isFinite() && it in 0f..100f }?.let {
-                    stringResource(R.string.last_battery_percent_x, it.roundToInt())
-                } ?: "Last battery percentage: —",
+                text = stringResource(R.string.last_battery_percent_x,
+                    lastBatteryData.value?.batteryLevelPercentage?.roundToInt() ?: 0
+                ),
                 style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 modifier = Modifier.fillMaxWidth().padding(0.dp, 4.dp),
@@ -91,7 +91,6 @@ fun AAScreen(modifier: Modifier, navController: NavController, evViewModel: AAVi
             ) {
                 Text(text = stringResource(R.string.set))
             }
-            BatteryRuntimePanel(evViewModel)
             Text(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
@@ -130,6 +129,12 @@ fun AAScreen(modifier: Modifier, navController: NavController, evViewModel: AAVi
                 }
             ) {
                 Text(stringResource(R.string.display_injection))
+            }
+            Button(
+                modifier = Modifier.fillMaxWidth().padding(4.dp, 4.dp),
+                onClick = { navController.navigate(Destinations.Hdmi.route, Bundle()) },
+            ) {
+                Text(stringResource(R.string.hdmi_settings))
             }
             Button(
                 modifier = Modifier.fillMaxWidth().padding(4.dp, 4.dp),
