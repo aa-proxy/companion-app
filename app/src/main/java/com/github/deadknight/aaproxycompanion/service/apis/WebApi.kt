@@ -154,6 +154,9 @@ interface WebApi {
     @GET("battery-status")
     suspend fun getLastBatteryData(): Response<BatteryData?>
 
+    @GET("battery-status")
+    suspend fun getBatteryRuntimeStatus(@Query("includeRuntime") includeRuntime: String = "1"): Response<com.github.deadknight.aaproxycompanion.service.apis.models.BatteryRuntimeStatus>
+
     @POST("battery")
     suspend fun postBatteryData(@Body data: RequestBody): Response<Unit>
 

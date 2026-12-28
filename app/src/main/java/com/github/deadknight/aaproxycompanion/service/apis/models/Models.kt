@@ -49,7 +49,8 @@ data class MakerModels(
 @JsonClass(generateAdapter = true)
 @Parcelize
 data class MakerModelVariant(
-    val name: String
+    val name: String,
+    val variantId: String? = null
 ) : Parcelable
 
 @JsonClass(generateAdapter = true)
@@ -64,7 +65,13 @@ data class VariantData(
     val name: String,
     val maxRegenWh: Float,
     val cd: Float,
-    val calculatedLinear: Float? = null
+    val calculatedLinear: Float? = null,
+    val variantId: String? = null,
+    val frontalAreaM2: Double? = null,
+    val frontalAreaSource: String? = null,
+    val enrichment: Enrichment? = null,
+    val baseRequiredInputs: List<String>? = null,
+    val automaticRequiredInputs: List<String>? = null
 ) : Parcelable
 
 @JsonClass(generateAdapter = true)
@@ -91,7 +98,8 @@ data class VariantInfo(
     val tyreRear: String? = null,
     val tyreFrontShare: Double? = null,
     val tyreCrr: Double? = null,
-    val staticProfile: String? = null
+    val staticProfile: String? = null,
+    val variantId: String? = null
 ) : Parcelable
 
 @JsonClass(generateAdapter = true)
@@ -240,7 +248,8 @@ data class BatteryData(
     @Json(name="battery_level_wh") val batteryLevelWh: Long? = null,
     @Json(name="battery_capacity_wh") val batteryCapacityWh: Long? = null,
     @Json(name="reference_air_density") val referenceAirDensity: Float? = null,
-    @Json(name="external_temp_celsius") val externalTempCelsius: Float? = null
+    @Json(name="external_temp_celsius") val externalTempCelsius: Float? = null,
+    val runtime: BatteryRuntime? = null
 ) : Parcelable
 
 @JsonClass(generateAdapter = true)

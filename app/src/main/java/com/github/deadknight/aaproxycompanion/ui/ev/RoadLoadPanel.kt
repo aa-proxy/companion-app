@@ -24,7 +24,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RoadLoadPanel(variant: String, cd: Double?, manual: Boolean, linear: Double?, mass: String, area: String, vm: EvViewModel, enabled: Boolean) {
+internal fun RoadLoadPanel(variant: String, variantId: String?, cd: Double?, manual: Boolean, linear: Double?, mass: String, area: String, vm: EvViewModel, enabled: Boolean) {
     var metric by remember { mutableStateOf(0) }
     var tyreMode by vm.tyreMode
     var grade by vm.tyreGrade
@@ -35,9 +35,9 @@ internal fun RoadLoadPanel(variant: String, cd: Double?, manual: Boolean, linear
     var roadLoadModel by vm.roadLoadModel
     val tyreKeys = listOf(tyreMode, grade, front, rear, share, crr)
     var retry by remember { mutableStateOf(0) }
-    var data by remember(variant, cd, manual, linear, mass, area, retry, tyreKeys) { mutableStateOf<RoadLoadPreview?>(null) }
-    var status by remember(variant, cd, manual, linear, mass, area, retry, tyreKeys) { mutableStateOf("Calculating…") }
-    LaunchedEffect(variant, cd, manual, linear, mass, area, retry, tyreKeys) {
+    var data by remember(variant, variantId, cd, manual, linear, mass, area, retry, tyreKeys) { mutableStateOf<RoadLoadPreview?>(null) }
+    var status by remember(variant, variantId, cd, manual, linear, mass, area, retry, tyreKeys) { mutableStateOf("Calculating…") }
+    LaunchedEffect(variant, variantId, cd, manual, linear, mass, area, retry, tyreKeys) {
         if (variant.isBlank() || cd == null || !cd.isFinite() || cd <= 0 || cd > 2) { status="Enter a valid drag coefficient."; return@LaunchedEffect }
         val m=mass.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
         val a=area.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
@@ -51,7 +51,7 @@ internal fun RoadLoadPanel(variant: String, cd: Double?, manual: Boolean, linear
             val result=WService.call(errorHandled = true) { WService.instance().vemApi.getRoadLoadPreview(variant,cd,if(manual) "manual" else "auto",if(manual) linear else null,m,a,
                 tyreMode=tyreMode.takeUnless { it=="default" }, tyreGrade=grade.takeIf { tyreMode=="label" },
                 tyreFront=front.takeIf { tyreMode=="axles" }, tyreRear=rear.takeIf { tyreMode=="axles" },
-                tyreFrontShare=w.takeIf { tyreMode=="axles" }, tyreCrr=c.takeIf { tyreMode=="manual" }) }
+                tyreFrontShare=w.takeIf { tyreMode=="axles" }, tyreCrr=c.takeIf { tyreMode=="manual" }, variantId=variantId) }
             currentCoroutineContext().ensureActive()
             if(result is ServiceResult.Success && result.value.schemaVersion==1 && result.value.variant==variant && result.value.points.map { it.speedKph }==(30..150 step 5).toList() && result.value.points.all { pt -> listOf(pt.baselineN,pt.candidateN,pt.baselineKw,pt.candidateKw,pt.baselineKwh100,pt.candidateKwh100).all { it.isFinite() && it >= 0.0 } }) {
                 data=result.value;status="${result.value.massKg} kg · ${"%.3f".format(Locale.US,result.value.areaM2)} m² · ${result.value.group}"
@@ -63,12 +63,13 @@ internal fun RoadLoadPanel(variant: String, cd: Double?, manual: Boolean, linear
     Text("Mechanical road load only; not generated VEM or battery consumption.",style=MaterialTheme.typography.bodySmall)
     Text("VEM road load model", style=MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-        listOf("default" to "Original (default)", "standard" to "Standard", "v3" to "V3 physics", "v4" to "V4 candidate", "tyre" to "Tyre-adjusted").forEach { (key,label) ->
+        listOf("default" to "Original (default)", "standard" to "Standard", "v3" to "V3 physics", "v4" to "V4 candidate", "tyre" to "Tyre-adjusted", "epa-measured" to "Measured road load").forEach { (key,label) ->
             FilterChip(selected=roadLoadModel==key,onClick={roadLoadModel=key},enabled=enabled,label={Text(label)})
         }
     }
-    Text(if(roadLoadModel=="default") "Original VEM unchanged. Tyre settings below are preview only." else "Experimental VEM road load. Standard/tyre set B=0; V3/V4 retain manual B. Explicit density may change C.",style=MaterialTheme.typography.bodySmall)
-    if(roadLoadModel=="tyre" && tyreMode=="default") Text("Choose a tyre class or manual Crr before saving.",color=MaterialTheme.colorScheme.error)
+    Text(if(roadLoadModel=="default") "Original road load unless Automatic profile is selected. Tyre settings are used by Automatic or Tyre-adjusted generation." else "Experimental VEM road load. Standard/tyre set B=0; V3/V4 retain manual B. Explicit density may change C.",style=MaterialTheme.typography.bodySmall)
+    if(roadLoadModel=="epa-measured") Text("The server uses measured road load only when compatible; otherwise Original. This comparison shows physics curves.",style=MaterialTheme.typography.bodySmall)
+    if(roadLoadModel=="tyre" && tyreMode=="default") Text("Original road load will be used if tyre data is missing.",style=MaterialTheme.typography.bodySmall)
     Text("Tyre-adjusted physics (optional)", style=MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
         listOf("default" to "Off", "label" to "EU C1", "axles" to "Front / rear", "manual" to "Manual Crr").forEach { (key,label) ->

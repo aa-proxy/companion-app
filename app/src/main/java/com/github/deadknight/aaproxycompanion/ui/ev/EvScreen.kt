@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +59,9 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
     val maximumRegenWh = evViewModel.maximumRegenWh.collectAsStateWithLifecycle().value
     val dragCoefficient = evViewModel.dragCoefficient.collectAsStateWithLifecycle().value
     val validCd = dragCoefficient.value.first.let { it.isFinite() && it > 0f && it <= 2f }
-    val canShare = variantLoaded && linearPosition != null && validCd && !progressVisible.value
+    val canShare = variantLoaded && linearPosition != null && validCd && !progressVisible.value && evViewModel.canShareSelectedVariant()
     val canGenerate = variantLoaded && validCd && !progressVisible.value &&
-        (linearPosition != null || (!linearManual && evViewModel.protoInputs.canSupplyMass()))
+        (linearPosition != null || (!linearManual && evViewModel.canResolveAutoMass())) && evViewModel.missingStaticInputs().isEmpty()
     val auxilaryHeating = evViewModel.auxilaryHeating.collectAsStateWithLifecycle().value
 
     val window = navController.context.findActivity().window
@@ -148,7 +149,7 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
             }
             Button(
                 onClick = evViewModel::useCalculatedLinear,
-                enabled = calculatedLinear != null && linearManual && !progressVisible.value
+                enabled = (calculatedLinear != null || evViewModel.canResolveAutoMass()) && linearManual && !progressVisible.value
             ) { Text(stringResource(R.string.road_load_use_calculated)) }
             OutlinedTextField(
                 modifier = Modifier.fillMaxWidth().padding(0.dp, 4.dp).onFocusChanged { focusState ->
@@ -207,16 +208,26 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
             if (variantLoaded && !validCd) {
                 Text("Enter a positive drag coefficient (Cd) before generating.", color = MaterialTheme.colorScheme.error)
             }
-            if (variantLoaded && !linearManual && evViewModel.protoInputs.canSupplyMass()) {
-                Text("V3 auto road load will be recalculated on the server using the supplied mass.")
+            if (variantLoaded && !linearManual && evViewModel.canResolveAutoMass()) {
+                Text("V3 auto road load will be recalculated using supplied or selected catalogue mass.")
+            }
+            if (!validCd) evViewModel.variantDetail.value?.let { EnrichmentPanel(it) }
+            val missingInputs = evViewModel.missingStaticInputs()
+            if (variantLoaded && missingInputs.isNotEmpty()) {
+                val labels = missingInputs.map { if (it == "currentVehicleMassKg") "Vehicle weight (kg)" else "Usable battery capacity (kWh)" }
+                Text("Required: ${labels.joinToString(", ")}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                if (!evViewModel.protoInputs.enabled.value) {
+                    TextButton(onClick = { evViewModel.protoInputs.enabled.value = true }, enabled = !progressVisible.value) { Text("Enter missing values") }
+                }
             }
             ProtoInputPanel(evViewModel.protoInputs, variantLoaded && !progressVisible.value)
+            evViewModel.generationReport.value?.let { GenerationReport(it) }
             val selectedRoadLoadVariant = evViewModel.selectedMakerModelVariant.collectAsStateWithLifecycle().value.value.second
             if (variantLoaded) {
-                RoadLoadPanel(selectedRoadLoadVariant, dragCoefficient.value.second.toDoubleOrNull(), linearManual,
+                RoadLoadPanel(selectedRoadLoadVariant, evViewModel.selectedVariantId, dragCoefficient.value.second.toDoubleOrNull(), linearManual,
                     if (linearManual) linearPosition?.toDouble() else null,
-                    if (evViewModel.protoInputs.enabled.value) evViewModel.protoInputs.values["currentVehicleMassKg"].orEmpty() else "",
-                    if (evViewModel.protoInputs.enabled.value) evViewModel.protoInputs.values["frontalAreaM2"].orEmpty() else "", evViewModel, !progressVisible.value)
+                    if (evViewModel.protoInputs.enabled.value) evViewModel.protoInputs.values["currentVehicleMassKg"].orEmpty().ifBlank { evViewModel.catalogueMassCandidate()?.toString().orEmpty() } else "",
+                    if (evViewModel.protoInputs.enabled.value) evViewModel.protoInputs.values["frontalAreaM2"].orEmpty().ifBlank { evViewModel.catalogueAreaCandidate()?.toString().orEmpty() } else "", evViewModel, !progressVisible.value)
             }
             for(key in auxilaryHeating.keys) {
                 val value = auxilaryHeating[key]?.second ?: ""
@@ -253,10 +264,11 @@ fun EvScreen(modifier: Modifier, navController: NavController, evViewModel: EvVi
                     }
                 )
             }
+            if (variantLoaded && !evViewModel.canShareSelectedVariant()) Text("Shared Values remains name-based. Sharing this duplicate name is disabled.", style = MaterialTheme.typography.bodySmall)
             Row(modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Button(
                     modifier = Modifier.padding(4.dp, 4.dp),
-                    enabled = canGenerate && (evViewModel.roadLoadModel.value != "tyre" || evViewModel.tyreMode.value != "default"),
+                    enabled = canGenerate,
                     onClick = {
                         evViewModel.downloadAndSave(navController.context)
                     }
@@ -464,7 +476,7 @@ fun VariantDropdown(modifier: Modifier, evViewModel: EvViewModel) {
                 })
             ) {
                 Text(modifier = Modifier.weight(1.0f),
-                    text = variants.getOrNull(selectedMakerModelVariant.value.first)?.name.orEmpty())
+                    text = variants.getOrNull(selectedMakerModelVariant.value.first)?.let { variantLabel(it, variants.count { row -> row.name == it.name } > 1) }.orEmpty())
                 Image(
                     imageVector = Icons.Default.ArrowDropDown,
                     contentDescription = "DropDown Icon"
@@ -478,7 +490,7 @@ fun VariantDropdown(modifier: Modifier, evViewModel: EvViewModel) {
                 }) {
                 variants.forEachIndexed { index, variant ->
                     DropdownMenuItem(text = {
-                        Text(text = variant.name)
+                        Text(text = variantLabel(variant, variants.count { it.name == variant.name } > 1))
                     },
                         onClick = {
                             isDropDownExpanded.value = false
@@ -502,15 +514,13 @@ private fun ProtoInputPanel(state: ProtoInputState, editable: Boolean) {
     }
     if (!state.enabled.value) return
     Text("Static catalogue enhancement (experimental)", style = MaterialTheme.typography.titleSmall)
-    for ((key, label) in listOf("default" to "Off — original V3", "all" to "All eligible enhancements (replaces stock auxiliary table only)", "drivetrain" to "Drivetrain", "auxiliary" to "HVAC map (replaces stock auxiliary table only)", "regen" to "Regen SOC", "battery" to "Pack resistance ECM", "charging" to "Missing DC curve fallback", "thermal" to "Thermal readiness report only")) {
+    for ((key, label) in listOf("default" to "Off — original V3", "automatic" to "Automatic (Best Available)", "all" to "All eligible enhancements (experimental)", "catalogue" to "Fill missing catalogue fields", "drivetrain" to "Drivetrain", "auxiliary" to "HVAC map (replaces stock auxiliary table only)", "regen" to "Regen SOC", "battery" to "Pack resistance ECM", "charging" to "AC rating / missing DC curve fallback", "thermal" to "Thermal readiness report only")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = state.staticProfile.value == key, onCheckedChange = { state.staticProfile.value = if (it) key else "default" }, enabled = editable)
             Text(label)
         }
     }
-    Text("Missing evidence leaves the existing model unchanged. Advanced tables take precedence. No live state is inferred.", style = MaterialTheme.typography.bodySmall)
-    Text("Keep this section minimal. Only enter values that cannot already be derived from the selected vehicle and are not expected to come live from the car.")
-    Text("Battery capacity uses the selected vehicle catalogue. Live vehicle state is not entered here.", style = MaterialTheme.typography.bodySmall)
+    Text("Optional. Missing data keeps the existing model.", style = MaterialTheme.typography.bodySmall)
     Text("Manual overrides", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
     for (key in protoManualNumberKeys) {
         val field = protoNumbers.first { it.key == key }

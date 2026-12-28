@@ -24,10 +24,10 @@ interface VemApi {
     suspend fun getModels(@Query("maker") maker: String): Response<MakerModels>
 
     @GET("maker_model_variants.php")
-    suspend fun getVariants(@Query("maker") maker: String, @Query("model") model: String): Response<MakerModelVariants>
+    suspend fun getVariants(@Query("maker") maker: String, @Query("model") model: String, @Query("includeIds") includeIds: String = "1"): Response<MakerModelVariants>
 
     @GET("variant_data.php")
-    suspend fun getVariantData(@Query("variant") variant: String): Response<VariantData>
+    suspend fun getVariantData(@Query("variant") variant: String, @Query("variantId") variantId: String? = null, @Query("includeEnrichment") includeEnrichment: String? = null): Response<VariantData>
 
     @GET("variant_data.php")
     suspend fun getRoadLoadPreview(
@@ -43,7 +43,8 @@ interface VemApi {
         @Query("tyreFront") tyreFront: String? = null,
         @Query("tyreRear") tyreRear: String? = null,
         @Query("tyreFrontShare") tyreFrontShare: Double? = null,
-        @Query("tyreCrr") tyreCrr: Double? = null
+        @Query("tyreCrr") tyreCrr: Double? = null,
+        @Query("variantId") variantId: String? = null
     ): Response<com.github.deadknight.aaproxycompanion.service.apis.models.RoadLoadPreview>
 
     @POST("c.php")

@@ -13,6 +13,9 @@ internal val protoNumbers=listOf(
     ProtoNumber("maximumAcChargingKw","AC charging rating (kW)",1.0,100.0),
 
     ProtoNumber("currentVehicleMassKg","Current total vehicle mass (kg)",300.0,10000.0),
+    ProtoNumber("frontMotorPowerShare","Front motor power fraction (0.05–0.95; experimental)",0.05,0.95),
+    ProtoNumber("packResistanceOhm","Pack DC resistance (Ω; reference condition)",0.00001,2.0),
+    ProtoNumber("packNominalVoltageV","Pack nominal voltage (V; reference condition)",48.0,1500.0),
     ProtoNumber("batteryCapacityKwh","Usable battery capacity (kWh)",1.0,500.0),
     ProtoNumber("peakMotorPowerKw","Peak motor power (kW)",1.0,2000.0),
     ProtoNumber("frontalAreaM2","Frontal area (m²)",0.8,8.0),
@@ -30,7 +33,7 @@ internal val protoNumbers=listOf(
     ProtoNumber("roadLoadBStdNsPerM","Road B standard deviation (N·s/m)",0.0,1000.0),
     ProtoNumber("roadLoadCStdNs2PerM2","Road C standard deviation (N·s²/m²)",0.0,100.0),
     ProtoNumber("chargingRemainingStdSec","Charging time standard deviation (s)",0.0,864000.0))
-internal val protoManualNumberKeys=listOf("maximumDcChargingKw","maximumAcChargingKw","currentVehicleMassKg","peakMotorPowerKw","maximumBatteryChargingW")
+internal val protoManualNumberKeys=listOf("maximumDcChargingKw","maximumAcChargingKw","currentVehicleMassKg","peakMotorPowerKw","maximumBatteryChargingW","batteryCapacityKwh","frontalAreaM2","frontMotorPowerShare","packResistanceOhm","packNominalVoltageV")
 internal val protoBooleans=listOf("hvacOn" to "HVAC running","heatPumpEquipped" to "Heat pump equipped","pluggedIn" to "Plugged in")
 internal val protoManualBooleanKeys=listOf("heatPumpEquipped")
 internal val protoArrays=listOf("drivetrainLossRows" to "Drivetrain loss rows (JSON; speedMps, points [signed W, loss W])","batteryLossPoints" to "Battery loss points (JSON; signed terminal W, loss W)","regenSocPoints" to "Regen capability points (JSON; SOC %, W)","dcChargingCurve" to "DC charge curve (JSON; socPercent, powerKW)","temperatureChargingRows" to "Temperature-dependent charging rows (JSON array; see README)","auxiliaryTimePoints" to "Auxiliary forecast: [[seconds, W], ...]","regenTimePoints" to "Regen forecast: [[seconds, W], ...]","auxiliaryTemperatureComponents" to "Temperature components: [{\"tempC\":0,\"hvacW\":1500,\"conditioningW\":500,\"totalW\":2400}, ...]")
