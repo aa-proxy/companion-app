@@ -87,6 +87,12 @@ private enum class TopicTransport {
     NONE
 }
 
+private enum class ReverseTunnelUpdate {
+    INITIAL,
+    HEALTHY_REPLACEMENT,
+    DEAD_REPLACEMENT
+}
+
 class WService {
     private lateinit var scope: CoroutineScope
 
@@ -538,14 +544,18 @@ class WService {
                     listenPort = PROXY_PORT_WS,
                     queueCapacity = 20,
                     onBackendSocketFailed = { socket ->
-                        INSTANCE.clearTunnelIfSame(
+                        val wasCurrent = INSTANCE.clearTunnelIfSame(
                             socket = socket,
                             current = INSTANCE.currentBackendSocketWs,
                             parked = INSTANCE.parkedBackendSocketsWs,
                             name = "WS"
                         )
 
-                        INSTANCE.forceReconnectWs("ws_backend_socket_failed")
+                        if (wasCurrent) {
+                            INSTANCE.forceReconnectWs("ws_backend_socket_failed")
+                        } else {
+                            Log.d("WService", "WS backend failure was for a non-current tunnel; keeping current WS connection")
+                        }
                     }
                 )
 
@@ -804,14 +814,14 @@ class WService {
                 //Log.d("WService", "Client connected: ${client?.inetAddress?.hostAddress}")
 
                 client?.let {
-                    val becameCurrent = configureReplaceableReverseTunnelSocket(
+                    val tunnelUpdate = configureReplaceableReverseTunnelSocket(
                         socket = it,
                         current = currentBackendSocket,
                         parked = parkedBackendSockets,
                         name = "HTTP"
                     )
 
-                    if (becameCurrent) {
+                    if (tunnelUpdate != ReverseTunnelUpdate.HEALTHY_REPLACEMENT) {
                         context.applicationContext.sendBroadcast(Intent(INTENT_WIFI_CONNECTED))
                     }
                 }
@@ -842,11 +852,14 @@ class WService {
                 //Log.d("WService", "WS Client connected: ${client?.inetAddress?.hostAddress}")
 
                 client?.let {
-                    val replacedOrConnected = configureWsReverseTunnelSocket(it)
+                    val tunnelUpdate = configureWsReverseTunnelSocket(it)
 
-                    if (replacedOrConnected) {
-                        forceReconnectWs("new_ws_reverse_tunnel")
-                    } else {
+                    if (
+                        tunnelUpdate == ReverseTunnelUpdate.DEAD_REPLACEMENT ||
+                        (tunnelUpdate == ReverseTunnelUpdate.INITIAL && wsConnected)
+                    ) {
+                        forceReconnectWs("replaced_failed_ws_tunnel")
+                    } else if (!wsConnected) {
                         reconnectWsWhenReady(coroutineScope)
                     }
                 }
@@ -947,7 +960,7 @@ class WService {
         parked: ConcurrentLinkedQueue<Socket>,
         name: String,
         maxParked: Int = 2
-    ): Boolean {
+    ): ReverseTunnelUpdate {
         try {
             socket.tcpNoDelay = true
             socket.keepAlive = true
@@ -960,12 +973,14 @@ class WService {
 
         if (previous == null) {
             Log.d("WService", "$name tunnel connected current=${socket.remoteSocketAddress}")
-            return true
+            return ReverseTunnelUpdate.INITIAL
         }
 
         if (previous === socket) {
-            return false
+            return ReverseTunnelUpdate.HEALTHY_REPLACEMENT
         }
+
+        val previousWasDead = isSocketDead(previous)
 
         /*
          * HTTP/SWUPDATE are also reverse tunnels.
@@ -974,7 +989,7 @@ class WService {
          * Do not close previous immediately unless the parked list is full, because aggressive
          * close caused Rust tcp_bridge reconnect loops before.
          */
-        if (!previous.isClosed && activeSocketCount(parked) < maxParked) {
+        if (!previousWasDead && activeSocketCount(parked) < maxParked) {
             parked.offer(previous)
         } else {
             try {
@@ -988,10 +1003,14 @@ class WService {
             "$name tunnel replaced old=${previous.remoteSocketAddress} new=${socket.remoteSocketAddress}"
         )*/
 
-        return true
+        return if (previousWasDead) {
+            ReverseTunnelUpdate.DEAD_REPLACEMENT
+        } else {
+            ReverseTunnelUpdate.HEALTHY_REPLACEMENT
+        }
     }
 
-    private fun configureWsReverseTunnelSocket(socket: Socket): Boolean {
+    private fun configureWsReverseTunnelSocket(socket: Socket): ReverseTunnelUpdate {
         try {
             socket.tcpNoDelay = true
             socket.keepAlive = true
@@ -1004,19 +1023,21 @@ class WService {
 
         if (previous == null) {
             Log.d("WService", "WS tunnel connected current=${socket.remoteSocketAddress}")
-            return true
+            return ReverseTunnelUpdate.INITIAL
         }
 
         if (previous === socket) {
-            return false
+            return ReverseTunnelUpdate.HEALTHY_REPLACEMENT
         }
+
+        val previousWasDead = isSocketDead(previous)
 
         /*
          * WS is special:
          * A new WS reverse tunnel usually means aa-proxy-rs restarted/reconnected.
-         * Make the newest tunnel current immediately, then force wsApi to reconnect through it.
+         * Make the newest tunnel current immediately. Reconnect only if the old tunnel was dead.
          */
-        if (!previous.isClosed && activeSocketCount(parkedBackendSocketsWs) < 2) {
+        if (!previousWasDead && activeSocketCount(parkedBackendSocketsWs) < 2) {
             parkedBackendSocketsWs.offer(previous)
         } else {
             try {
@@ -1030,7 +1051,15 @@ class WService {
             "WS tunnel replaced old=${previous.remoteSocketAddress} new=${socket.remoteSocketAddress}"
         )
 
-        return true
+        return if (previousWasDead) {
+            ReverseTunnelUpdate.DEAD_REPLACEMENT
+        } else {
+            ReverseTunnelUpdate.HEALTHY_REPLACEMENT
+        }
+    }
+
+    private fun isSocketDead(socket: Socket): Boolean {
+        return socket.isClosed || socket.isInputShutdown || socket.isOutputShutdown
     }
 
     private fun forceReconnectWs(reason: String) {
@@ -1067,8 +1096,10 @@ class WService {
         current: AtomicReference<Socket?>,
         parked: ConcurrentLinkedQueue<Socket>,
         name: String
-    ) {
-        if (current.compareAndSet(socket, null)) {
+    ): Boolean {
+        val wasCurrent = current.compareAndSet(socket, null)
+
+        if (wasCurrent) {
             Log.w("WService", "$name tunnel cleared current=${socket.remoteSocketAddress}")
         } else {
             parked.remove(socket)
@@ -1085,6 +1116,8 @@ class WService {
             parked = parked,
             name = name
         )
+
+        return wasCurrent
     }
 
     private fun promoteParkedTunnel(

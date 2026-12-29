@@ -1,4 +1,4 @@
-package com.github.deadknight.aaproxycompanion.displayinjection
+package com.github.deadknight.aaproxycompanion.service.apis.models
 
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
@@ -9,6 +9,12 @@ const val DISPLAY_TYPE_AUXILIARY = "DISPLAY_TYPE_AUXILIARY"
 const val VIDEO_800x480 = "VIDEO_800x480"
 const val VIDEO_1280x720 = "VIDEO_1280x720"
 const val VIDEO_1920x1080 = "VIDEO_1920x1080"
+const val VIDEO_2560x1440 = "VIDEO_2560x1440"
+const val VIDEO_3840x2160 = "VIDEO_3840x2160"
+const val VIDEO_720x1280 = "VIDEO_720x1280"
+const val VIDEO_1080x1920 = "VIDEO_1080x1920"
+const val VIDEO_1440x2560 = "VIDEO_1440x2560"
+const val VIDEO_2160x3840 = "VIDEO_2160x3840"
 
 const val VIDEO_FPS_30 = "VIDEO_FPS_30"
 const val VIDEO_FPS_60 = "VIDEO_FPS_60"
@@ -20,6 +26,12 @@ val DisplayInjectionResolutions = listOf(
     VIDEO_800x480,
     VIDEO_1280x720,
     VIDEO_1920x1080,
+    VIDEO_2560x1440,
+    VIDEO_3840x2160,
+    VIDEO_720x1280,
+    VIDEO_1080x1920,
+    VIDEO_1440x2560,
+    VIDEO_2160x3840,
 )
 
 val DisplayInjectionFrameRates = listOf(
@@ -39,6 +51,7 @@ data class DisplayInjectionResponse(
     @Json(name = "display_id_mode") val displayIdMode: String = "auto_max_plus_one",
     val file: String = "",
     val displays: List<InjectDisplayProfile> = emptyList(),
+    val outputs: List<DrmOutputProfile> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -79,6 +92,33 @@ data class InjectDisplayProfile(
 @JsonClass(generateAdapter = true)
 data class DisplayInjectionSettingsUpdate(
     val enabled: Boolean? = null,
+    val outputs: List<DrmOutputProfile>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class DrmOutputProfile(
+    val id: String = "",
+    val enabled: Boolean = false,
+    val device: String = "/dev/dri/card0",
+    val connector: String = "",
+    val display: String = "main",
+    val rotation: Int = 0,
+    val scaling: Boolean = true,
+    @Json(name = "crop_enabled") val cropEnabled: Boolean = false,
+    @Json(name = "crop_mode") val cropMode: String = "percent",
+    @Json(name = "crop_x") val cropX: Int = 0,
+    @Json(name = "crop_y") val cropY: Int = 0,
+    @Json(name = "crop_w") val cropW: Int = 0,
+    @Json(name = "crop_h") val cropH: Int = 0,
+    @Json(name = "touch_enabled") val touchEnabled: Boolean = false,
+    @Json(name = "touch_device") val touchDevice: String = "",
+    @Json(name = "touch_width") val touchWidth: Int = 1280,
+    @Json(name = "touch_height") val touchHeight: Int = 720,
+    @Json(name = "touch_rotation") val touchRotation: Int = 0,
+)
+
+fun defaultDrmOutputProfile(index: Int): DrmOutputProfile = DrmOutputProfile(
+    id = "output-$index",
 )
 
 val InjectDisplayProfile.isCluster: Boolean

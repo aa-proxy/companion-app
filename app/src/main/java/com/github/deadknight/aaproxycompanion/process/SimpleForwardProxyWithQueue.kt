@@ -128,9 +128,17 @@ class SimpleForwardProxyWithQueue(
 
             val t1 = Thread {
                 try {
-                    pump(localIn, backendOut)
+                    /*
+                     * A local client closing its request is expected and must not invalidate the
+                     * reusable reverse tunnel. Only failures writing to the backend indicate that
+                     * the backend socket may be dead.
+                     */
+                    pump(
+                        src = localIn,
+                        dst = backendOut,
+                        onDestinationFailure = { backendFailed = true }
+                    )
                 } catch (e: Exception) {
-                    backendFailed = true
                     Log.d(TAG, "local->backend failed: ${e.message}")
                 } finally {
                     // Close only the local request side.
@@ -141,9 +149,17 @@ class SimpleForwardProxyWithQueue(
 
             val t2 = Thread {
                 try {
-                    pump(backendIn, localOut)
+                    /*
+                     * EOF/read failures from the backend indicate a failed reverse tunnel.
+                     * A local output failure is expected when wsApi disconnects locally.
+                     */
+                    pump(
+                        src = backendIn,
+                        dst = localOut,
+                        onSourceFailure = { backendFailed = true },
+                        onSourceEof = { backendFailed = true }
+                    )
                 } catch (e: Exception) {
-                    backendFailed = true
                     Log.d(TAG, "backend->local failed: ${e.message}")
                 } finally {
                     try { local.shutdownOutput() } catch (_: Exception) {}
@@ -153,7 +169,6 @@ class SimpleForwardProxyWithQueue(
             t1.join()
             t2.join()
         } catch (e: Exception) {
-            backendFailed = true
             Log.w(TAG, "Connection handler error: ${e.message}")
         } finally {
             try { local.close() } catch (_: Exception) {}
@@ -167,15 +182,35 @@ class SimpleForwardProxyWithQueue(
         }
     }
 
-    private fun pump(src: InputStream, dst: OutputStream) {
+    private fun pump(
+        src: InputStream,
+        dst: OutputStream,
+        onSourceFailure: () -> Unit = {},
+        onSourceEof: () -> Unit = {},
+        onDestinationFailure: () -> Unit = {}
+    ) {
         val buf = ByteArray(8192)
 
         while (true) {
-            val r = src.read(buf)
-            if (r < 0) break
+            val r = try {
+                src.read(buf)
+            } catch (e: Exception) {
+                onSourceFailure()
+                throw e
+            }
 
-            dst.write(buf, 0, r)
-            dst.flush()
+            if (r < 0) {
+                onSourceEof()
+                return
+            }
+
+            try {
+                dst.write(buf, 0, r)
+                dst.flush()
+            } catch (e: Exception) {
+                onDestinationFailure()
+                throw e
+            }
         }
     }
 

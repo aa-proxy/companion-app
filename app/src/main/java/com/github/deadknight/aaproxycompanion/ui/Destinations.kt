@@ -113,13 +113,6 @@ object Destinations {
         override var subTitle: Int = R.string.empty
     }
 
-    object Hdmi: Destination {
-        enum class Parameters
-        override val route = "hdmi"
-        override var title = R.string.hdmi
-        override var subTitle: Int = R.string.empty
-    }
-
     object MediaTap: Destination {
         enum class Parameters {
             MEDIA_TAP
@@ -168,7 +161,6 @@ object Destinations {
                     SDRUIProfiles.route to SDRUIProfiles,
                     CrashReporter.route to CrashReporter,
                     DisplayInjection.route to DisplayInjection,
-                    Hdmi.route to Hdmi,
                     Overlay.route to Overlay,
                     WasmStore.route to WasmStore,
                     WasmApps.route to WasmApps,

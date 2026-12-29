@@ -41,16 +41,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.github.deadknight.aaproxycompanion.R
-import com.github.deadknight.aaproxycompanion.displayinjection.AuxInitialContentKeycodes
-import com.github.deadknight.aaproxycompanion.displayinjection.DISPLAY_TYPE_AUXILIARY
-import com.github.deadknight.aaproxycompanion.displayinjection.DisplayInjectionFrameRates
-import com.github.deadknight.aaproxycompanion.displayinjection.DisplayInjectionInsets
-import com.github.deadknight.aaproxycompanion.displayinjection.DisplayInjectionResolutions
-import com.github.deadknight.aaproxycompanion.displayinjection.InjectDisplayProfile
-import com.github.deadknight.aaproxycompanion.displayinjection.KEYCODE_NAVIGATION
-import com.github.deadknight.aaproxycompanion.displayinjection.defaultAuxProfile
-import com.github.deadknight.aaproxycompanion.displayinjection.defaultClusterProfile
-import com.github.deadknight.aaproxycompanion.displayinjection.isAuxiliary
+import com.github.deadknight.aaproxycompanion.service.apis.models.AuxInitialContentKeycodes
+import com.github.deadknight.aaproxycompanion.service.apis.models.DISPLAY_TYPE_AUXILIARY
+import com.github.deadknight.aaproxycompanion.service.apis.models.DisplayInjectionFrameRates
+import com.github.deadknight.aaproxycompanion.service.apis.models.DisplayInjectionInsets
+import com.github.deadknight.aaproxycompanion.service.apis.models.DisplayInjectionResolutions
+import com.github.deadknight.aaproxycompanion.service.apis.models.DrmOutputProfile
+import com.github.deadknight.aaproxycompanion.service.apis.models.InjectDisplayProfile
+import com.github.deadknight.aaproxycompanion.service.apis.models.KEYCODE_NAVIGATION
+import com.github.deadknight.aaproxycompanion.service.apis.models.defaultAuxProfile
+import com.github.deadknight.aaproxycompanion.service.apis.models.defaultDrmOutputProfile
+import com.github.deadknight.aaproxycompanion.service.apis.models.defaultClusterProfile
+import com.github.deadknight.aaproxycompanion.service.apis.models.isAuxiliary
 import com.github.deadknight.aaproxycompanion.ui.Destinations
 import com.github.deadknight.aaproxycompanion.ui.navigate
 
@@ -68,8 +70,11 @@ fun DisplayInjectionScreen(
     val cluster by viewModel.cluster.collectAsState().value
     val mediaMap by viewModel.mediaMap.collectAsState()
     val auxiliaryDisplays = viewModel.auxiliaryDisplays.collectAsState().value
+    val outputs = viewModel.outputs.collectAsState().value
     var editor by remember { mutableStateOf<InjectDisplayProfile?>(null) }
     var deleteTarget by remember { mutableStateOf<InjectDisplayProfile?>(null) }
+    var outputEditor by remember { mutableStateOf<DrmOutputProfile?>(null) }
+    var outputDeleteTarget by remember { mutableStateOf<DrmOutputProfile?>(null) }
 
     Box(modifier = Modifier
         .fillMaxSize()
@@ -156,6 +161,45 @@ fun DisplayInjectionScreen(
                     )
                 }
             }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.drm_outputs),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Button(onClick = { outputEditor = defaultDrmOutputProfile(outputs.size + 1) }) {
+                        Text(stringResource(R.string.add_output))
+                    }
+                }
+            }
+
+            if (outputs.isEmpty()) {
+                item {
+                    Card {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(stringResource(R.string.no_drm_outputs))
+                            Text(stringResource(R.string.add_drm_outputs_description))
+                        }
+                    }
+                }
+            } else {
+                items(outputs, key = { it.id }) { output ->
+                    DrmOutputCard(
+                        output = output,
+                        onEdit = { outputEditor = output },
+                        onDelete = { outputDeleteTarget = output },
+                    )
+                }
+            }
         }
     }
 
@@ -188,6 +232,40 @@ fun DisplayInjectionScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    outputEditor?.let { output ->
+        DrmOutputEditorSheet(
+            initial = output,
+            onDismiss = { outputEditor = null },
+            onSave = {
+                outputEditor = null
+                viewModel.saveOutput(it)
+            },
+        )
+    }
+
+    outputDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { outputDeleteTarget = null },
+            title = { Text(stringResource(R.string.remove_x, target.id)) },
+            text = { Text(stringResource(R.string.this_removes_drm_output_config)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        outputDeleteTarget = null
+                        viewModel.deleteOutput(target.id)
+                    },
+                ) {
+                    Text(stringResource(R.string.remove))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { outputDeleteTarget = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -359,6 +437,247 @@ private fun DisplayCard(
                 Button(onClick = onView) { Text(stringResource(R.string.view)) }
             }
         }
+    }
+}
+
+@Composable
+private fun DrmOutputCard(
+    output: DrmOutputProfile,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(output.id, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("${output.device} · ${output.connector}", style = MaterialTheme.typography.bodySmall)
+                }
+                AssistChip(
+                    onClick = {},
+                    label = { Text(if (output.enabled) stringResource(R.string.enabled) else stringResource(R.string.disabled)) },
+                )
+            }
+            Text(stringResource(R.string.output_display_x, output.display))
+            Text(stringResource(R.string.output_geometry_x, output.rotation, output.scaling))
+            Text(stringResource(R.string.output_crop_x, if (output.cropEnabled) "${output.cropMode} ${output.cropX},${output.cropY} ${output.cropW}×${output.cropH}" else stringResource(R.string.disabled)))
+            val touchSummary = if (!output.touchEnabled) {
+                stringResource(R.string.disabled)
+            } else if (output.touchDevice.isBlank()) {
+                stringResource(R.string.enabled)
+            } else {
+                output.touchDevice
+            }
+            Text(stringResource(R.string.output_touch_x, touchSummary))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onEdit) { Text(stringResource(R.string.edit)) }
+                TextButton(onClick = onDelete) { Text(stringResource(R.string.remove)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DrmOutputEditorSheet(
+    initial: DrmOutputProfile,
+    onDismiss: () -> Unit,
+    onSave: (DrmOutputProfile) -> Unit,
+) {
+    var id by remember(initial) { mutableStateOf(initial.id) }
+    var enabled by remember(initial) { mutableStateOf(initial.enabled) }
+    var device by remember(initial) { mutableStateOf(initial.device) }
+    var connector by remember(initial) { mutableStateOf(initial.connector) }
+    var display by remember(initial) { mutableStateOf(initial.display) }
+    var rotation by remember(initial) { mutableStateOf(initial.rotation.toString()) }
+    var scaling by remember(initial) { mutableStateOf(initial.scaling) }
+    var cropEnabled by remember(initial) { mutableStateOf(initial.cropEnabled) }
+    var cropMode by remember(initial) { mutableStateOf(initial.cropMode) }
+    var cropX by remember(initial) { mutableStateOf(initial.cropX.toString()) }
+    var cropY by remember(initial) { mutableStateOf(initial.cropY.toString()) }
+    var cropW by remember(initial) { mutableStateOf(initial.cropW.toString()) }
+    var cropH by remember(initial) { mutableStateOf(initial.cropH.toString()) }
+    var touchEnabled by remember(initial) { mutableStateOf(initial.touchEnabled) }
+    var touchDevice by remember(initial) { mutableStateOf(initial.touchDevice) }
+    var touchWidth by remember(initial) { mutableStateOf(initial.touchWidth.toString()) }
+    var touchHeight by remember(initial) { mutableStateOf(initial.touchHeight.toString()) }
+    var touchRotation by remember(initial) { mutableStateOf(initial.touchRotation.toString()) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+            Text(stringResource(R.string.edit_x, initial.id), style = MaterialTheme.typography.titleLarge)
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(stringResource(R.string.enabled))
+                        Switch(checked = enabled, onCheckedChange = { enabled = it })
+                    }
+                }
+                item {
+                    OutputTextField(stringResource(R.string.output_id), id) { id = it }
+                }
+                item {
+                    OutputTextField(stringResource(R.string.drm_device), device) { device = it }
+                }
+                item {
+                    OutputTextField(stringResource(R.string.connector), connector) { connector = it }
+                }
+                item {
+                    OutputTextField(stringResource(R.string.output_display), display) { display = it }
+                }
+                item {
+                    Text(stringResource(R.string.output_rotation), fontWeight = FontWeight.Bold)
+                    ChoiceChips(
+                        options = listOf("0", "90", "180", "270"),
+                        selected = rotation,
+                        onSelected = { rotation = it },
+                    )
+                }
+                item {
+                    SwitchRow(
+                        label = stringResource(R.string.scaling),
+                        checked = scaling,
+                        onCheckedChange = { scaling = it },
+                    )
+                }
+                item {
+                    SwitchRow(
+                        label = stringResource(R.string.crop_enabled),
+                        checked = cropEnabled,
+                        onCheckedChange = { cropEnabled = it },
+                    )
+                }
+                item {
+                    OutputTextField(stringResource(R.string.crop_mode), cropMode) { cropMode = it }
+                }
+                item {
+                    NumberRow(
+                        firstLabel = stringResource(R.string.crop_x),
+                        firstValue = cropX,
+                        onFirstChange = { cropX = it },
+                        secondLabel = stringResource(R.string.crop_y),
+                        secondValue = cropY,
+                        onSecondChange = { cropY = it },
+                    )
+                }
+                item {
+                    NumberRow(
+                        firstLabel = stringResource(R.string.crop_width),
+                        firstValue = cropW,
+                        onFirstChange = { cropW = it },
+                        secondLabel = stringResource(R.string.crop_height),
+                        secondValue = cropH,
+                        onSecondChange = { cropH = it },
+                    )
+                }
+                item {
+                    SwitchRow(
+                        label = stringResource(R.string.touch_enabled),
+                        checked = touchEnabled,
+                        onCheckedChange = { touchEnabled = it },
+                    )
+                }
+                item {
+                    OutputTextField(stringResource(R.string.touch_device), touchDevice) { touchDevice = it }
+                }
+                item {
+                    NumberRow(
+                        firstLabel = stringResource(R.string.touch_width),
+                        firstValue = touchWidth,
+                        onFirstChange = { touchWidth = it },
+                        secondLabel = stringResource(R.string.touch_height),
+                        secondValue = touchHeight,
+                        onSecondChange = { touchHeight = it },
+                    )
+                }
+                item {
+                    OutputTextField(stringResource(R.string.touch_rotation), touchRotation) {
+                        touchRotation = it.filter(Char::isDigit)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                TextButton(
+                    enabled = id.isNotBlank(),
+                    onClick = {
+                        onSave(
+                            initial.copy(
+                                id = id.trim(),
+                                enabled = enabled,
+                                device = device.trim(),
+                                connector = connector.trim(),
+                                display = display.trim(),
+                                rotation = rotation.toIntOrNull() ?: 0,
+                                scaling = scaling,
+                                cropEnabled = cropEnabled,
+                                cropMode = cropMode.trim(),
+                                cropX = cropX.toIntOrNull() ?: 0,
+                                cropY = cropY.toIntOrNull() ?: 0,
+                                cropW = cropW.toIntOrNull() ?: 0,
+                                cropH = cropH.toIntOrNull() ?: 0,
+                                touchEnabled = touchEnabled,
+                                touchDevice = touchDevice.trim(),
+                                touchWidth = touchWidth.toIntOrNull() ?: 1280,
+                                touchHeight = touchHeight.toIntOrNull() ?: 720,
+                                touchRotation = touchRotation.toIntOrNull() ?: 0,
+                            ),
+                        )
+                    },
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun OutputTextField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        modifier = Modifier.fillMaxWidth(),
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+    )
+}
+
+@Composable
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

@@ -87,7 +87,6 @@ import com.github.deadknight.aaproxycompanion.ui.console.ConsoleTabDestination
 import com.github.deadknight.aaproxycompanion.ui.crashreports.CrashReportsScreen
 import com.github.deadknight.aaproxycompanion.ui.displayinjection.DisplayInjectionScreen
 import com.github.deadknight.aaproxycompanion.ui.ev.EvScreen
-import com.github.deadknight.aaproxycompanion.ui.aa.HdmiScreen
 import com.github.deadknight.aaproxycompanion.ui.mediatap.MediaTapPlayerScreen
 import com.github.deadknight.aaproxycompanion.ui.wasm.WasmStoreScreen
 import com.github.deadknight.aaproxycompanion.ui.wasm.WasmAppsScreen
@@ -537,7 +536,6 @@ fun RootScreen() {
                 || currentRoute == Destinations.WasmStore.route
                 || currentRoute == Destinations.WasmApps.route
                 || currentRoute == Destinations.DisplayInjection.route
-                || currentRoute == Destinations.Hdmi.route
                 || currentRoute == Destinations.MediaTap.route
                 || currentRoute == Destinations.BluetoothDevices.route) {
                 CenterAlignedTopAppBar(
@@ -628,7 +626,6 @@ fun RootScreen() {
                 || currentRoute == Destinations.WasmStore.route
                 || currentRoute == Destinations.WasmApps.route
                 || currentRoute == Destinations.DisplayInjection.route
-                || currentRoute == Destinations.Hdmi.route
                 || currentRoute == Destinations.MediaTap.route
                 || currentRoute == Destinations.BluetoothDevices.route) {
 
@@ -737,7 +734,6 @@ fun AppNavHost(
         composable(Destinations.SDRUIProfiles.route) { SdrUiProfilesScreen(modifier, navController) }
         composable(Destinations.CrashReporter.route) { CrashReportsScreen(modifier, navController) }
         composable(Destinations.DisplayInjection.route) { DisplayInjectionScreen(modifier, navController) }
-        composable(Destinations.Hdmi.route) { HdmiScreen(modifier, navController) }
         composable(Destinations.Overlay.route) { OverlayScreen(modifier) }
         composable(Destinations.WasmStore.route) { WasmStoreScreen(modifier) }
         composable(Destinations.WasmApps.route) { WasmAppsScreen(modifier) }

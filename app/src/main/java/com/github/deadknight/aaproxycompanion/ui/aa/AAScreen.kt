@@ -132,12 +132,6 @@ fun AAScreen(modifier: Modifier, navController: NavController, evViewModel: AAVi
             }
             Button(
                 modifier = Modifier.fillMaxWidth().padding(4.dp, 4.dp),
-                onClick = { navController.navigate(Destinations.Hdmi.route, Bundle()) },
-            ) {
-                Text(stringResource(R.string.hdmi_settings))
-            }
-            Button(
-                modifier = Modifier.fillMaxWidth().padding(4.dp, 4.dp),
                 onClick = { navController.navigate(Destinations.WasmStore.route, Bundle()) },
             ) {
                 Text(stringResource(R.string.wasm_store))
